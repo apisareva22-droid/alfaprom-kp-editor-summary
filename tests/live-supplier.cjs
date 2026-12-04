@@ -82,6 +82,7 @@ const supplier = suppliers[process.env.SUPPLIER || 'hmru'];
     const photos = await page.evaluate(()=>state.products[0].photoIds.length);
     assert.equal(photos,isVassilii ? 0 : hmru ? 2 : 1);
     await page.waitForFunction(n=>document.querySelectorAll('#previewPages .product-photo-frame img').length === n,photos+(hmru?1:0));
+    await page.locator('#previewPages').filter({hasText:supplier.description}).filter({hasText:supplier.spec}).waitFor();
     const preview = await page.locator('#previewPages').innerText();
     assert.match(preview,supplier.description);
     assert.match(preview,supplier.spec);
