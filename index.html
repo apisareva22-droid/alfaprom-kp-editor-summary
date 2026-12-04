@@ -57,6 +57,16 @@
 .footer-rating>.rating-star,.footer-rating>.rating-copy{transform:translateY(-1mm)}
  .description-photo-preview{display:flex;justify-content:center}.description-photo-frame{position:relative;overflow:hidden;background:#fff;max-width:100%}.description-photo-editor img{max-width:none;max-height:none;margin:0}.description-photo-crop{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;padding:8px;background:#fff;border:1px solid #f0d9bd;border-radius:6px;font-size:11px;color:#555}.description-photo-crop label{display:flex;align-items:center;gap:4px}.description-photo-crop input{width:100%;padding:0}.description-photo-layout-editor{max-width:none}.description-photo-layout-editor .photo-editor{margin-bottom:0}
 </style>
+<style>
+.field select[aria-label="Фотографии при импорте"]{width:auto;max-width:100%;margin:8px 0}
+.supplier-photo-picker{min-width:0;margin:8px 0;padding:12px;border:1px solid #d1d5db;border-radius:8px}
+.supplier-photo-picker legend{padding:0 5px;font-weight:600}
+.supplier-photo-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:8px;max-height:320px;overflow:auto;margin-bottom:10px}
+.supplier-photo-options label{display:block;margin:0;padding:6px;border:1px solid #d1d5db;border-radius:6px;cursor:pointer}
+.supplier-photo-options label:has(:checked){border-color:#ff8300}
+.supplier-photo-options img{display:block;width:100%;height:76px;object-fit:contain;margin-bottom:4px}
+.supplier-photo-options input[type=checkbox]{width:auto;height:auto;margin:0;vertical-align:middle}
+</style>
 </head>
 <body>
 <div class="app">
@@ -1821,6 +1831,56 @@ async function supplierPhotoFingerprint(blob) {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function supplierGallery(images) {
+  const gallery = new Map();
+  for (const raw of images || []) {
+    let url;
+    try { url = new URL(raw); } catch { continue; }
+    if (!["https:", "http:"].includes(url.protocol)) continue;
+    url.hash = "";
+    // Bitrix publishes an original and resized versions in corresponding directories.
+    const path = url.pathname.replace(/\/upload\/resize_cache\/iblock\/([^/]+)\/[^/]+\/([^/]+)$/, "/upload/iblock/$1/$2");
+    const key = url.origin + path + url.search;
+    if (!gallery.has(key) || path === url.pathname) gallery.set(key, url.href);
+  }
+  return [...gallery.values()];
+}
+
+function supplierRequestUrl(url, type) {
+  const endpoint = new URL(supplierEndpoint);
+  endpoint.searchParams.set("url", url);
+  endpoint.searchParams.set("type", type);
+  return endpoint.href;
+}
+
+function chooseSupplierPhotos(panel, urls) {
+  const picker = document.createElement("fieldset");
+  picker.className = "supplier-photo-picker";
+  picker.innerHTML = '<legend>Выберите фотографии для КП</legend><div class="supplier-photo-options"></div><button type="button" class="small-btn" data-confirm>Применить выбор</button> <button type="button" class="small-btn" data-cancel>Отмена</button>';
+  const options = picker.querySelector(".supplier-photo-options");
+  urls.forEach((url, i) => {
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = i === 0;
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.onerror = () => { img.onerror = null; img.src = supplierRequestUrl(url, "image"); };
+    img.src = url;
+    label.append(img, check, " Фото " + (i + 1));
+    options.append(label);
+  });
+  panel.append(picker);
+  options.querySelector("input")?.focus();
+  return new Promise(resolve => {
+    const finish = result => { picker.remove(); resolve(result); };
+    picker.querySelector("[data-confirm]").onclick = () => finish(urls.filter((_, i) => options.children[i].querySelector("input").checked));
+    picker.querySelector("[data-cancel]").onclick = () => finish(null);
+  });
+}
+
 function attachSupplierImport(card) {
   const product = state.products.find(item => item.id === card.dataset.productId);
   const head = card.querySelector(".product-editor-head");
@@ -1841,11 +1901,14 @@ function attachSupplierImport(card) {
     if (!panel.hidden) panel.querySelector("input").focus();
   };
   const form = panel.querySelector("form");
+  const photoMode = document.createElement("select");
+  photoMode.setAttribute("aria-label", "Фотографии при импорте");
+  photoMode.innerHTML = '<option value="first">Только основное фото</option><option value="choose">Выбрать фотографии</option><option value="none">Без фотографий</option>';
+  if (product.photoIds.length) photoMode.value = "none";
+  form.after(photoMode);
   const status = panel.querySelector("[role=status]");
   async function request(url, type) {
-    const endpoint = new URL(supplierEndpoint);
-    endpoint.searchParams.set("url", url);
-    endpoint.searchParams.set("type", type);
+    const endpoint = supplierRequestUrl(url, type);
     for (let attempt = 0; ; attempt++) {
       try {
         const response = await fetch(endpoint, {signal: AbortSignal.timeout(20000)});
@@ -1865,12 +1928,21 @@ function attachSupplierImport(card) {
     const submit = form.querySelector("button");
     if (submit.disabled) return;
     submit.disabled = true;
+    photoMode.disabled = true;
     const saved = [];
     let skipped = 0;
     try {
       status.textContent = "Загружаем карточку…";
       const data = await request(form.querySelector("input").value.trim(), "product");
-      const photos = data.images || [];
+      if (!card.isConnected) return;
+      const gallery = supplierGallery(data.images);
+      let photos = [];
+      if (photoMode.value === "first") photos = gallery.slice(0, 1);
+      if (photoMode.value === "choose" && gallery.length) {
+        status.textContent = "";
+        photos = await chooseSupplierPhotos(panel, gallery);
+        if (photos === null) { status.textContent = "Импорт отменён."; return; }
+      }
       const existingPhotos = new Set();
       if (photos.length) {
         for (const id of product.photoIds) {
@@ -1884,8 +1956,10 @@ function attachSupplierImport(card) {
         try {
           const blob = await request(url, "image");
           const photo = await preparePhoto(blob);
-          if (existingPhotos.size && existingPhotos.has(await supplierPhotoFingerprint(photo))) continue;
+          const fingerprint = await supplierPhotoFingerprint(photo);
+          if (existingPhotos.has(fingerprint)) continue;
           saved.push(await savePhoto(photo));
+          existingPhotos.add(fingerprint);
         } catch { skipped++; }
       }
       if (!card.isConnected) throw new Error("Карточка изменилась во время импорта.");
@@ -1929,7 +2003,7 @@ function attachSupplierImport(card) {
       note.setAttribute("role", "status");
       const missing = [["productName", "название"], ["description", "описание"], ["specsText", "характеристики"], ["price", "цена"]]
         .filter(([key]) => !product[key]).map(([, label]) => label);
-      if (!product.photoIds.length) missing.push("фото");
+      if (!product.photoIds.length && (photos.length || (!gallery.length && photoMode.value !== "none"))) missing.push("фото");
       note.textContent = "Импорт завершён." + (missing.length ? " Заполните вручную: " + missing.join(", ") + "." : " Проверьте поля и цену.")
         + (skipped ? " Пропущено фото: " + skipped : "");
       updated?.querySelector(".product-editor-head").after(note);
@@ -1956,7 +2030,7 @@ function attachSupplierImport(card) {
     } catch (error) {
       await Promise.all(saved.map(id => deletePhoto(id).catch(() => {})));
       status.textContent = error.message;
-    } finally { submit.disabled = false; }
+    } finally { submit.disabled = false; photoMode.disabled = false; }
   };
 }
 </script>
