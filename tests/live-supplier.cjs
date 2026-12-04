@@ -44,10 +44,9 @@ const supplier = suppliers[process.env.SUPPLIER || 'hmru'];
       await field.fill('Запайщик лотков VASSILII');
       await page.reload();
     }
-    async function importEquipment(mode) {
+    async function importEquipment() {
       await card.getByRole('button',{name:'Добавить оборудование по ссылке'}).click();
       await card.getByRole('textbox',{name:'Ссылка на оборудование'}).fill(supplier.url);
-      if (mode) await card.getByRole('combobox',{name:'Фотографии при импорте'}).selectOption(mode);
       const metadata = page.waitForResponse(response => {
         const url = new URL(response.url());
         return response.ok() && url.searchParams.get('type') === 'product' && url.searchParams.get('url') === supplier.url;
@@ -56,6 +55,21 @@ const supplier = suppliers[process.env.SUPPLIER || 'hmru'];
       return (await metadata).json();
     }
     const imported = await importEquipment();
+    const picker = page.getByRole('dialog',{name:'Фотографии для КП'});
+    const tiles = picker.getByRole('group');
+    const hmru = supplier === suppliers.hmru;
+    await picker.waitFor();
+    assert.equal(await picker.locator('[aria-pressed=true]').count(),0);
+    if (!isVassilii) {
+      await tiles.nth(0).getByRole('button',{name:'В начало КП'}).click();
+      if (hmru) {
+        await tiles.nth(1).getByRole('button',{name:'В начало КП'}).click();
+        await tiles.nth(2).getByRole('button',{name:'В начало КП'}).click();
+        await tiles.nth(2).getByRole('button',{name:'В описание'}).click();
+        assert.equal(await tiles.nth(2).getByRole('button',{name:'В начало КП'}).getAttribute('aria-pressed'),'false');
+      }
+    }
+    await picker.getByRole('button',{name:isVassilii ? 'Добавить без фото' : /Добавить выбранные/}).click();
     const status = card.getByRole('status').filter({hasText:'Импорт завершён'});
     await status.waitFor({timeout:180000});
     assert.doesNotMatch(await status.textContent(), /Пропущено/);
@@ -66,22 +80,18 @@ const supplier = suppliers[process.env.SUPPLIER || 'hmru'];
     assert.match(specs,supplier.spec);
     assert.match(await card.locator('.rich-editor').textContent(),supplier.description);
     const photos = await page.evaluate(()=>state.products[0].photoIds.length);
-    assert.equal(photos,1);
-    await page.waitForFunction(n=>document.querySelectorAll('#previewPages .product-photo-frame img').length === n,photos);
+    assert.equal(photos,isVassilii ? 0 : hmru ? 2 : 1);
+    await page.waitForFunction(n=>document.querySelectorAll('#previewPages .product-photo-frame img').length === n,photos+(hmru?1:0));
     const preview = await page.locator('#previewPages').innerText();
     assert.match(preview,supplier.description);
     assert.match(preview,supplier.spec);
-    if (supplier === suppliers.hmru) {
+    if (hmru) {
       assert.ok(imported.images.length > 2);
-      await importEquipment('choose');
-      const picker = card.getByRole('group',{name:'Выберите фотографии для КП'});
-      const boxes = picker.getByRole('checkbox');
-      await boxes.nth(0).uncheck();
-      await boxes.nth(1).check();
-      await picker.getByRole('button',{name:'Применить выбор'}).click();
-      await page.waitForFunction(()=>state.products[0].photoIds.length === 2);
+      assert.equal(await card.locator('.rich-editor [data-inline-photo-grid] .photo-editor-item').count(),1);
+      assert.equal(await page.locator('#previewPages .kp-inline-photo img').count(),1);
       await page.reload();
       assert.equal(await page.evaluate(()=>state.products[0].photoIds.length),2);
+      await page.waitForFunction(()=>document.querySelectorAll('#previewPages .kp-inline-photo img').length === 1);
     }
     if (isVassilii) {
       const norm = text => text.replace(/\s+/g, ' ').trim();
@@ -92,16 +102,16 @@ const supplier = suppliers[process.env.SUPPLIER || 'hmru'];
       const previewDescription = page.locator('#previewPages .kp-description');
       assert.equal(norm((await previewDescription.allInnerTexts()).join(' ')),full);
       const photoIds = await page.evaluate(()=>state.products[0].photoIds);
-      await importEquipment('choose');
-      const picker = card.getByRole('group',{name:'Выберите фотографии для КП'});
+      await importEquipment();
       await picker.waitFor();
-      assert.equal(await picker.getByRole('checkbox').count(),1);
+      assert.equal(await tiles.count(),1);
       await picker.getByRole('button',{name:'Отмена'}).click();
       assert.deepEqual(await page.evaluate(()=>state.products[0].photoIds),photoIds);
       await card.getByRole('button',{name:'Добавить оборудование по ссылке'}).click();
       await field.fill('Комментарий менеджера.');
       const append = card.getByRole('button',{name:'Дополнить моё описание текстом поставщика'});
-      await importEquipment('none');
+      await importEquipment();
+      await picker.getByRole('button',{name:'Добавить без фото'}).click();
       await append.waitFor({timeout:180000});
       assert.equal(await field.innerText(),'Комментарий менеджера.');
       await append.click();

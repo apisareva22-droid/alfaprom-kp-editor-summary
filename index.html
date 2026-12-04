@@ -58,14 +58,18 @@
  .description-photo-preview{display:flex;justify-content:center}.description-photo-frame{position:relative;overflow:hidden;background:#fff;max-width:100%}.description-photo-editor img{max-width:none;max-height:none;margin:0}.description-photo-crop{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px;padding:8px;background:#fff;border:1px solid #f0d9bd;border-radius:6px;font-size:11px;color:#555}.description-photo-crop label{display:flex;align-items:center;gap:4px}.description-photo-crop input{width:100%;padding:0}.description-photo-layout-editor{max-width:none}.description-photo-layout-editor .photo-editor{margin-bottom:0}
 </style>
 <style>
-.field select[aria-label="Фотографии при импорте"]{width:auto;max-width:100%;margin:8px 0}
-.supplier-photo-picker{min-width:0;margin:8px 0;padding:12px;border:1px solid #d1d5db;border-radius:8px}
-.supplier-photo-picker legend{padding:0 5px;font-weight:600}
-.supplier-photo-options{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:8px;max-height:320px;overflow:auto;margin-bottom:10px}
-.supplier-photo-options label{display:block;margin:0;padding:6px;border:1px solid #d1d5db;border-radius:6px;cursor:pointer}
-.supplier-photo-options label:has(:checked){border-color:#ff8300}
-.supplier-photo-options img{display:block;width:100%;height:76px;object-fit:contain;margin-bottom:4px}
-.supplier-photo-options input[type=checkbox]{width:auto;height:auto;margin:0;vertical-align:middle}
+.supplier-photo-picker{width:min(760px,94vw);max-height:90vh;margin:auto;padding:0;border:1px solid #d1d5db;border-radius:14px;color:inherit;box-shadow:0 12px 48px #0003}
+.supplier-photo-picker::backdrop{background:#20242b88}
+.supplier-photo-picker header,.supplier-photo-picker footer{position:static;display:block;padding:14px 18px;background:white}
+.supplier-photo-picker h2{font-size:19px;margin:0 0 4px}
+.supplier-photo-picker p{margin:0;color:#515761}
+.supplier-photo-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;padding:0 18px;max-height:52vh;overflow:auto}
+.supplier-photo-options fieldset{min-width:0;margin:0;padding:8px;border:1px solid #d1d5db;border-radius:8px}
+.supplier-photo-options legend{padding:0 4px;font-weight:600}
+.supplier-photo-options img{display:block;width:100%;height:114px;object-fit:contain;margin-bottom:8px}
+.supplier-photo-options .small-btn{padding:5px 8px;margin:2px}
+.supplier-photo-options button[aria-pressed=true]{background:#ffe4c2;border-color:#e47700;color:#462300}
+.supplier-photo-picker footer{display:flex;justify-content:flex-end;gap:8px}
 </style>
 </head>
 <body>
@@ -1854,30 +1858,50 @@ function supplierRequestUrl(url, type) {
 }
 
 function chooseSupplierPhotos(panel, urls) {
-  const picker = document.createElement("fieldset");
+  const picker = document.createElement("dialog");
   picker.className = "supplier-photo-picker";
-  picker.innerHTML = '<legend>Выберите фотографии для КП</legend><div class="supplier-photo-options"></div><button type="button" class="small-btn" data-confirm>Применить выбор</button> <button type="button" class="small-btn" data-cancel>Отмена</button>';
+  picker.setAttribute("aria-label", "Фотографии для КП");
+  picker.innerHTML = '<header><h2>Фотографии для КП</h2><p>Отметьте, куда добавить каждый снимок. Остальные будут пропущены.</p></header><div class="supplier-photo-options"></div><footer><button type="button" class="small-btn" data-cancel>Отмена</button><button type="button" class="btn btn-primary" data-confirm>Добавить без фото</button></footer>';
   const options = picker.querySelector(".supplier-photo-options");
+  const confirm = picker.querySelector("[data-confirm]");
+  const destinations = new Map();
   urls.forEach((url, i) => {
-    const label = document.createElement("label");
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.checked = i === 0;
+    const tile = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Фото " + (i + 1);
     const img = document.createElement("img");
     img.loading = "lazy";
     img.alt = "";
     img.referrerPolicy = "no-referrer";
     img.onerror = () => { img.onerror = null; img.src = supplierRequestUrl(url, "image"); };
     img.src = url;
-    label.append(img, check, " Фото " + (i + 1));
-    options.append(label);
+    tile.append(legend, img);
+    for (const [value, label] of [["top", "В начало КП"], ["inline", "В описание"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "small-btn";
+      button.textContent = label;
+      button.setAttribute("aria-pressed", "false");
+      button.onclick = () => {
+        const enable = destinations.get(url) !== value;
+        if (enable) destinations.set(url, value);
+        else destinations.delete(url);
+        tile.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(enable && b === button)));
+        confirm.textContent = destinations.size ? "Добавить выбранные (" + destinations.size + ")" : "Добавить без фото";
+      };
+      tile.append(button);
+    }
+    options.append(tile);
   });
   panel.append(picker);
-  options.querySelector("input")?.focus();
+  picker.showModal();
   return new Promise(resolve => {
-    const finish = result => { picker.remove(); resolve(result); };
-    picker.querySelector("[data-confirm]").onclick = () => finish(urls.filter((_, i) => options.children[i].querySelector("input").checked));
-    picker.querySelector("[data-cancel]").onclick = () => finish(null);
+    confirm.onclick = () => picker.close("apply");
+    picker.querySelector("[data-cancel]").onclick = () => picker.close();
+    picker.onclose = () => {
+      picker.remove();
+      resolve(picker.returnValue === "apply" ? urls.filter(url => destinations.has(url)).map(url => ({url, destination: destinations.get(url)})) : null);
+    };
   });
 }
 
@@ -1901,11 +1925,6 @@ function attachSupplierImport(card) {
     if (!panel.hidden) panel.querySelector("input").focus();
   };
   const form = panel.querySelector("form");
-  const photoMode = document.createElement("select");
-  photoMode.setAttribute("aria-label", "Фотографии при импорте");
-  photoMode.innerHTML = '<option value="first">Только основное фото</option><option value="choose">Выбрать фотографии</option><option value="none">Без фотографий</option>';
-  if (product.photoIds.length) photoMode.value = "none";
-  form.after(photoMode);
   const status = panel.querySelector("[role=status]");
   async function request(url, type) {
     const endpoint = supplierRequestUrl(url, type);
@@ -1928,7 +1947,6 @@ function attachSupplierImport(card) {
     const submit = form.querySelector("button");
     if (submit.disabled) return;
     submit.disabled = true;
-    photoMode.disabled = true;
     const saved = [];
     let skipped = 0;
     try {
@@ -1937,29 +1955,29 @@ function attachSupplierImport(card) {
       if (!card.isConnected) return;
       const gallery = supplierGallery(data.images);
       let photos = [];
-      if (photoMode.value === "first") photos = gallery.slice(0, 1);
-      if (photoMode.value === "choose" && gallery.length) {
+      if (gallery.length) {
         status.textContent = "";
         photos = await chooseSupplierPhotos(panel, gallery);
         if (photos === null) { status.textContent = "Импорт отменён."; return; }
       }
-      const existingPhotos = new Set();
-      if (photos.length) {
-        for (const id of product.photoIds) {
+      const fingerprints = {top: new Set(), inline: new Set()};
+      for (const destination of new Set(photos.map(photo => photo.destination))) {
+        const ids = destination === "top" ? product.photoIds : Object.values(ensureInlinePhotoGroups(product)).flatMap(group => group.photoIds || []);
+        for (const id of ids) {
           const photo = await getPhoto(id);
-          if (photo) existingPhotos.add(await supplierPhotoFingerprint(photo));
+          if (photo) fingerprints[destination].add(await supplierPhotoFingerprint(photo));
         }
       }
-      for (const [index, url] of photos.entries()) {
+      for (const [index, {url, destination}] of photos.entries()) {
         if (!card.isConnected) break;
         status.textContent = `Загружаем фото ${index + 1} из ${photos.length}…`;
         try {
           const blob = await request(url, "image");
           const photo = await preparePhoto(blob);
           const fingerprint = await supplierPhotoFingerprint(photo);
-          if (existingPhotos.has(fingerprint)) continue;
-          saved.push(await savePhoto(photo));
-          existingPhotos.add(fingerprint);
+          if (fingerprints[destination].has(fingerprint)) continue;
+          saved.push({id: await savePhoto(photo), destination});
+          fingerprints[destination].add(fingerprint);
         } catch { skipped++; }
       }
       if (!card.isConnected) throw new Error("Карточка изменилась во время импорта.");
@@ -1971,6 +1989,18 @@ function attachSupplierImport(card) {
       }
       const description = mergeSupplierDescription(product.description, data);
       if (description !== product.description) changed.description = description;
+      const inlineIds = saved.filter(photo => photo.destination === "inline").map(photo => photo.id);
+      const photosPerInlineGroup = 4; // Two rows per movable block keep long galleries pageable.
+      if (inlineIds.length) {
+        changed.inlinePhotoGroups = {...ensureInlinePhotoGroups(product)};
+        changed.description = descriptionHtml(description);
+        for (let i = 0; i < inlineIds.length; i += photosPerInlineGroup) {
+          const groupId = inlinePhotoMarkerId();
+          changed.inlinePhotoGroups[groupId] = {photoIds: inlineIds.slice(i, i + photosPerInlineGroup)};
+          changed.description += '<figure data-inline-photo-id="' + groupId + '"></figure>';
+        }
+        changed.description += "<p><br></p>";
+      }
       if (data.price && !product.price && ["RUB", "USD", "EUR"].includes(data.currency)
           && (!product.discountPrice || product.currency === data.currency)) {
         changed.price = data.price;
@@ -1979,16 +2009,19 @@ function attachSupplierImport(card) {
       const previous = Object.fromEntries(Object.keys(changed).map(key => [key, product[key]]));
       const first = product.photoIds.length;
       Object.assign(product, changed);
-      saved.forEach((id, i) => {
-        product.photoIds.push(id);
+      let inlineIndex = 0;
+      saved.forEach(({id, destination}) => {
+        const inDescription = destination === "inline";
+        const slot = inDescription ? inlineIndex++ % photosPerInlineGroup : product.photoIds.length;
+        if (!inDescription) product.photoIds.push(id);
         setPhotoSize(product, id, DEFAULT_PHOTO_SIZE_MM);
-        setPhotoPosition(product, id, ((first+i)%2)*90, Math.floor((first+i)/2)*65);
+        setPhotoPosition(product, id, (slot%2)*(inDescription ? 95 : 90), Math.floor(slot/2)*65);
       });
       try {
         saveState();
       } catch (error) {
         product.photoIds.splice(first);
-        for (const id of saved) {
+        for (const {id} of saved) {
           delete product.photoSizes[id];
           delete product.photoPositions[id];
         }
@@ -2003,7 +2036,6 @@ function attachSupplierImport(card) {
       note.setAttribute("role", "status");
       const missing = [["productName", "название"], ["description", "описание"], ["specsText", "характеристики"], ["price", "цена"]]
         .filter(([key]) => !product[key]).map(([, label]) => label);
-      if (!product.photoIds.length && (photos.length || (!gallery.length && photoMode.value !== "none"))) missing.push("фото");
       note.textContent = "Импорт завершён." + (missing.length ? " Заполните вручную: " + missing.join(", ") + "." : " Проверьте поля и цену.")
         + (skipped ? " Пропущено фото: " + skipped : "");
       updated?.querySelector(".product-editor-head").after(note);
@@ -2028,9 +2060,9 @@ function attachSupplierImport(card) {
         };
       }
     } catch (error) {
-      await Promise.all(saved.map(id => deletePhoto(id).catch(() => {})));
+      await Promise.all(saved.map(({id}) => deletePhoto(id).catch(() => {})));
       status.textContent = error.message;
-    } finally { submit.disabled = false; photoMode.disabled = false; }
+    } finally { submit.disabled = false; }
   };
 }
 </script>
