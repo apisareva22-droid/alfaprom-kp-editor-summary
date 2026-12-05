@@ -203,7 +203,7 @@ async function renderEditorPhotos(p){const grid=document.querySelector(`[data-ph
  updatePhotoCropHandles(p,id,cropPreview);
  saveState();
  renderPreview()
-};cropUndoButton.onclick=e=>{e.preventDefault();e.stopPropagation();p.photoCrops[id]={top:0,bottom:0,left:0,right:0,applied:false};cropButton.style.display="none";cropUndoButton.style.display="none";cropPreview.classList.remove("photo-crop-editing","photo-crop-applied");syncPhotoEditorFrame(p,item,id);saveState();renderPreview()};bindPhotoResize(p,item);bindPhotoDrag(p,item)}catch(e){console.error(e)}remove.onclick=async e=>{e.preventDefault();e.stopPropagation();await deletePhoto(id).catch(()=>{});p.photoIds=p.photoIds.filter(x=>x!==id);delete p.photoSizes[id];delete p.photoPositions[id];saveState();renderProductsEditor();renderPreview()}}refreshPhotoEditorGrid(p,grid)}
+};cropUndoButton.onclick=e=>{e.preventDefault();e.stopPropagation();p.photoCrops[id]={top:0,bottom:0,left:0,right:0,applied:false};cropButton.style.display="none";cropUndoButton.style.display="none";cropPreview.classList.remove("photo-crop-editing","photo-crop-applied");syncPhotoEditorFrame(p,item,id);saveState();renderPreview()};bindPhotoResize(p,item);bindPhotoDrag(p,item);bindPhotoTransferHandle(p,drop,cropImg,id,null,null)}catch(e){console.error(e)}remove.onclick=async e=>{e.preventDefault();e.stopPropagation();await deletePhoto(id).catch(()=>{});p.photoIds=p.photoIds.filter(x=>x!==id);delete p.photoSizes[id];delete p.photoPositions[id];saveState();renderProductsEditor();renderPreview()}}refreshPhotoEditorGrid(p,grid)}
 function applyPhotoCropPreview(p,id,container,img){
  const crop=getPhotoCrop(p,id);
  const applied=crop.applied===true;
@@ -1594,7 +1594,7 @@ document.getElementById("downloadDocxBtn").onclick=downloadDOCX;
 const renderWithNativeAlignmentIcons=renderProductsEditor;
 renderProductsEditor=function(){let adjusted=false;state.products.forEach(p=>(p.photoIds||[]).forEach(id=>{const pos=getPhotoPosition(p,id),size=getPhotoSize(p,id),center=(PHOTO_CANVAS_W_MM-size)/2;if(Math.abs(pos.x-center)<=3&&pos.x!==center){setPhotoPosition(p,id,center,pos.y);adjusted=true}}));if(adjusted)saveState();renderWithNativeAlignmentIcons();const icon={justifyLeft:"align-left",justifyCenter:"align-center",justifyRight:"align-right"};document.querySelectorAll("[data-rich]").forEach(button=>{const cls=icon[button.dataset.rich];if(cls)button.innerHTML=`<span class="align-icon ${cls}" aria-hidden="true"><i></i><i></i><i></i></span>`})};
 const baseSyncPhotoCropBorder=syncPhotoCropBorder;
-syncPhotoCropBorder=function(preview){baseSyncPhotoCropBorder(preview);const editing=preview.classList.contains("photo-crop-editing");const crop=getPhotoCrop(state.products.find(p=>(p.photoIds||[]).includes(preview.closest(".photo-editor-item")?.dataset.photoId))||{},preview.closest(".photo-editor-item")?.dataset.photoId);const values={top:Math.max(0,Math.min(45,Number(crop.top)||0)),bottom:Math.max(0,Math.min(45,Number(crop.bottom)||0)),left:Math.max(0,Math.min(45,Number(crop.left)||0)),right:Math.max(0,Math.min(45,Number(crop.right)||0))};const ensure=side=>{let el=preview.querySelector(`.photo-crop-mask-${side}`);if(!el){el=document.createElement("div");el.className=`photo-crop-mask photo-crop-mask-${side}`;preview.appendChild(el)}return el};const top=ensure("top"),bottom=ensure("bottom"),left=ensure("left"),right=ensure("right"),middle=Math.max(0,100-values.top-values.bottom);Object.assign(top.style,{left:"0",top:"0",width:"100%",height:values.top+"%",display:editing?"block":"none"});Object.assign(bottom.style,{left:"0",bottom:"0",width:"100%",height:values.bottom+"%",display:editing?"block":"none"});Object.assign(left.style,{left:"0",top:values.top+"%",width:values.left+"%",height:middle+"%",display:editing?"block":"none"});Object.assign(right.style,{right:"0",top:values.top+"%",width:values.right+"%",height:middle+"%",display:editing?"block":"none"})};
+syncPhotoCropBorder=function(preview){baseSyncPhotoCropBorder(preview);const editing=preview.classList.contains("photo-crop-editing");const item=preview.closest(".photo-editor-item"),card=item?.closest(".product-editor-card");const product=state.products.find(p=>p.id===card?.dataset.productId);if(!product||!item.dataset.photoId)return;const crop=getPhotoCrop(product,item.dataset.photoId);const values={top:Math.max(0,Math.min(45,Number(crop.top)||0)),bottom:Math.max(0,Math.min(45,Number(crop.bottom)||0)),left:Math.max(0,Math.min(45,Number(crop.left)||0)),right:Math.max(0,Math.min(45,Number(crop.right)||0))};const ensure=side=>{let el=preview.querySelector(`.photo-crop-mask-${side}`);if(!el){el=document.createElement("div");el.className=`photo-crop-mask photo-crop-mask-${side}`;preview.appendChild(el)}return el};const top=ensure("top"),bottom=ensure("bottom"),left=ensure("left"),right=ensure("right"),middle=Math.max(0,100-values.top-values.bottom);Object.assign(top.style,{left:"0",top:"0",width:"100%",height:values.top+"%",display:editing?"block":"none"});Object.assign(bottom.style,{left:"0",bottom:"0",width:"100%",height:values.bottom+"%",display:editing?"block":"none"});Object.assign(left.style,{left:"0",top:values.top+"%",width:values.left+"%",height:middle+"%",display:editing?"block":"none"});Object.assign(right.style,{right:"0",top:values.top+"%",width:values.right+"%",height:middle+"%",display:editing?"block":"none"})};
 const baseUpdatePhotoCropHandles=updatePhotoCropHandles;
 updatePhotoCropHandles=function(p,id,preview){baseUpdatePhotoCropHandles(p,id,preview);if(!getPhotoCrop(p,id).applied)return;const left=preview.querySelector('[data-crop-handle="left"]'),right=preview.querySelector('[data-crop-handle="right"]'),top=preview.querySelector('[data-crop-handle="top"]'),bottom=preview.querySelector('[data-crop-handle="bottom"]');if(left)left.style.left="0";if(right)right.style.left="100%";if(top)top.style.top="0";if(bottom)bottom.style.top="100%"};
 const blockHtmlWithCroppedPreview=blockHtml;
@@ -1770,6 +1770,40 @@ async function addInlineGroupPhotos(p,groupId,files){
 const inlinePhotoDragType = "application/x-alfaprom-inline-photo";
 let inlinePhotoDrag;
 
+function bindPhotoTransferHandle(p,drop,img,id,groupId,figure) {
+  const move = document.createElement("span");
+  move.className = "inline-photo-move";
+  move.textContent = "⠿ Переместить фото";
+  move.title = "Перетащите фото в описание или в начало КП";
+  move.draggable = true;
+  move.onpointerdown = event => event.stopPropagation();
+  move.ondragstart = event => {
+    const placeholder = document.createElement("div");
+    placeholder.className = "inline-photo-drop-preview";
+    placeholder.contentEditable = "false";
+    const thumbnail = document.createElement("canvas");
+    const crop = effectivePhotoCrop(p,id);
+    const px = getPhotoSize(p,id)*MM_TO_PX;
+    thumbnail.width = Math.max(1, Math.round(px * (100-crop.left-crop.right)/100));
+    thumbnail.height = Math.max(1, Math.round(px * (100-crop.top-crop.bottom)/100));
+    if (img.naturalWidth) {
+      thumbnail.getContext("2d").drawImage(img,
+        img.naturalWidth*crop.left/100, img.naturalHeight*crop.top/100,
+        img.naturalWidth*(100-crop.left-crop.right)/100, img.naturalHeight*(100-crop.top-crop.bottom)/100,
+        0, 0, thumbnail.width, thumbnail.height);
+    }
+    placeholder.append(thumbnail);
+    inlinePhotoDrag = {editor: drop.closest('.product-editor-card').querySelector('[data-rich-editor]'), figure, groupId, photoId: id, preview: placeholder};
+    event.dataTransfer.setData(inlinePhotoDragType, id);
+    event.dataTransfer.effectAllowed = "move";
+  };
+  move.ondragend = () => {
+    if (inlinePhotoDrag) clearInlinePhotoPreview(inlinePhotoDrag);
+    inlinePhotoDrag = undefined;
+  };
+  drop.append(move);
+}
+
 function clearInlinePhotoPreview(drag) {
   const parent = drag.preview.parentNode;
   drag.preview.remove();
@@ -1782,7 +1816,7 @@ function clearInlinePhotoPreview(drag) {
 function inlinePhotoDropRange(event, drag) {
   const {editor, figure} = drag;
   const targetFigure = event.target.closest("figure[data-inline-photo-id]");
-  if (targetFigure === figure) return null;
+  if (figure && targetFigure === figure) return null;
   const range = document.createRange();
   if (targetFigure) {
     const bounds = targetFigure.getBoundingClientRect();
@@ -1792,8 +1826,13 @@ function inlinePhotoDropRange(event, drag) {
     const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
     const fallback = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
     const node = caret?.offsetNode ?? fallback?.startContainer;
-    if (!node || !editor.contains(node) || node.parentElement?.closest("figure")) return null;
-    range.setStart(node, caret?.offset ?? fallback.startOffset);
+    if (!node || !editor.contains(node) || node.parentElement?.closest("figure")) {
+      if (event.target !== editor) return null;
+      range.selectNodeContents(editor);
+      range.collapse(false);
+    } else {
+      range.setStart(node, caret?.offset ?? fallback.startOffset);
+    }
   }
   range.collapse(true);
   return range;
@@ -1807,9 +1846,13 @@ function inlinePhotoMergeTarget(event, drag, p) {
   const group = ensureInlinePhotoGroups(p)[groupId];
   if (!group) return null;
 
+  return {grid,groupId,...photoTransferPosition(event,drag,p,grid,group.photoIds)};
+}
+
+function photoTransferPosition(event,drag,p,grid,photoIds) {
   const size = getPhotoSize(p, drag.photoId);
   const gap = 5;
-  const boxes = group.photoIds.map(id => {
+  const boxes = photoIds.map(id => {
     const {x,y} = getPhotoPosition(p,id);
     const size = getPhotoSize(p,id);
     return {id,x,y,size};
@@ -1826,25 +1869,120 @@ function inlinePhotoMergeTarget(event, drag, p) {
   const options = left ? [before,after] : [after,before];
   const position = options.find(point => point && fits(point)) ||
     {x:0,y:boxes.length ? Math.ceil((bottom+gap)/5)*5 : 0};
-  return {grid,groupId,...position};
+  return position;
 }
 
 function showInlinePhotoPreview(event, drag, p) {
   if (drag.preview.contains(event.target)) return;
   const merge = inlinePhotoMergeTarget(event, drag, p);
   if (merge) {
-    if (drag.merge?.groupId === merge.groupId && drag.merge.x === merge.x && drag.merge.y === merge.y) return;
-    clearInlinePhotoPreview(drag);
-    drag.merge = merge;
-    drag.preview.classList.add("inline-photo-merge-preview");
-    drag.preview.style.left = merge.x+"mm";
-    drag.preview.style.top = merge.y+"mm";
-    merge.grid.append(drag.preview);
+    showPhotoGridPreview(drag,merge);
     return;
   }
   const range = inlinePhotoDropRange(event, drag);
   clearInlinePhotoPreview(drag);
   if (range) range.insertNode(drag.preview);
+}
+
+function showPhotoGridPreview(drag,target) {
+  if (drag.merge?.grid === target.grid && drag.merge.x === target.x && drag.merge.y === target.y) return;
+  clearInlinePhotoPreview(drag);
+  drag.merge = target;
+  drag.preview.classList.add("inline-photo-merge-preview");
+  drag.preview.style.left = target.x+"mm";
+  drag.preview.style.top = target.y+"mm";
+  target.grid.append(drag.preview);
+}
+
+function commitPhotoTransfer(p,drag,destination) {
+  const {editor,photoId,groupId:sourceId} = drag;
+  const groups = ensureInlinePhotoGroups(p);
+  const group = sourceId === null ? null : groups[sourceId];
+  const sourcePhotos = sourceId === null ? p.photoIds : group?.photoIds;
+  if (!sourcePhotos?.includes(photoId)) {
+    clearInlinePhotoPreview(drag);
+    return;
+  }
+  const previousDescription = p.description;
+  const previousGroups = {...groups};
+  const previousLegacy = {...ensureInlinePhotos(p)};
+  const previousTopPhotos = p.photoIds;
+  const previousPosition = getPhotoPosition(p,photoId);
+  const targetId = destination ? destination.groupId : group?.photoIds.length === 1 ? sourceId : inlinePhotoMarkerId();
+
+  if (destination) {
+    clearInlinePhotoPreview(drag);
+    if (targetId === null) p.photoIds = [...p.photoIds,photoId];
+    else groups[targetId] = {...groups[targetId],photoIds:[...groups[targetId].photoIds,photoId]};
+    setPhotoPosition(p,photoId,destination.x,destination.y);
+  } else {
+    const marker = document.createElement("figure");
+    marker.dataset.inlinePhotoId = targetId;
+    drag.preview.replaceWith(marker);
+    if (targetId !== sourceId) {
+      groups[targetId] = {photoIds:[photoId]};
+      setPhotoPosition(p,photoId,0,0);
+    }
+  }
+
+  if (targetId !== sourceId) {
+    const remaining = sourcePhotos.filter(id => id !== photoId);
+    if (sourceId === null) p.photoIds = remaining;
+    else {
+      if (p.inlinePhotos[sourceId] === photoId) delete p.inlinePhotos[sourceId];
+      if (remaining.length) groups[sourceId] = {...group,photoIds:remaining};
+      else delete groups[sourceId];
+    }
+  }
+  if (group && group.photoIds.length === 1) drag.figure.remove();
+
+  normalizeInlinePhotoMarkers(editor);
+  p.description = descriptionHtml(editor.innerHTML);
+  try {
+    saveState();
+  } catch (error) {
+    p.description = previousDescription;
+    p.inlinePhotoGroups = previousGroups;
+    p.inlinePhotos = previousLegacy;
+    p.photoIds = previousTopPhotos;
+    setPhotoPosition(p,photoId,previousPosition.x,previousPosition.y);
+    renderProductsEditor();
+    alert("Не удалось сохранить новое положение фотографии.");
+    return;
+  }
+  renderProductsEditor();
+  renderPreview();
+}
+
+function bindTopPhotoDrops(p,editor) {
+  const grid = editor.closest(".product-editor-card").querySelector("[data-photo-grid]");
+  function activeDrag(event) {
+    const drag = inlinePhotoDrag;
+    if (drag?.editor === editor && drag.groupId !== null && event.dataTransfer.types.includes(inlinePhotoDragType)) return drag;
+  }
+  function destination(event,drag) {
+    return {grid,groupId:null,...photoTransferPosition(event,drag,p,grid,p.photoIds)};
+  }
+  grid.ondragover = event => {
+    const drag = activeDrag(event);
+    if (!drag) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    showPhotoGridPreview(drag,destination(event,drag));
+  };
+  grid.ondragleave = event => {
+    const drag = activeDrag(event);
+    if (drag?.merge?.grid === grid && !grid.contains(document.elementFromPoint(event.clientX,event.clientY))) {
+      clearInlinePhotoPreview(drag);
+    }
+  };
+  grid.ondrop = event => {
+    const drag = activeDrag(event);
+    if (!drag) return;
+    event.preventDefault();
+    inlinePhotoDrag = undefined;
+    commitPhotoTransfer(p,drag,destination(event,drag));
+  };
 }
 
 function bindInlinePhotoMoves(p, editor) {
@@ -1869,54 +2007,7 @@ function bindInlinePhotoMoves(p, editor) {
     showInlinePhotoPreview(event, drag, p);
     if (!drag.preview.parentNode) return;
 
-    const groups = ensureInlinePhotoGroups(p);
-    const group = groups[drag.groupId];
-    if (!group?.photoIds.includes(drag.photoId)) {
-      clearInlinePhotoPreview(drag);
-      return;
-    }
-    const previousDescription = p.description;
-    const previousGroups = {...groups};
-    const previousLegacy = {...ensureInlinePhotos(p)};
-    const previousPosition = getPhotoPosition(p, drag.photoId);
-    const merge = drag.merge;
-    const groupId = merge?.groupId ?? (group.photoIds.length === 1 ? drag.groupId : inlinePhotoMarkerId());
-    if (merge) {
-      clearInlinePhotoPreview(drag);
-      groups[groupId] = {...groups[groupId],photoIds:[...groups[groupId].photoIds,drag.photoId]};
-      setPhotoPosition(p, drag.photoId, merge.x, merge.y);
-    } else {
-      const marker = document.createElement("figure");
-      marker.dataset.inlinePhotoId = groupId;
-      drag.preview.replaceWith(marker);
-      if (groupId !== drag.groupId) {
-        groups[groupId] = {photoIds:[drag.photoId]};
-        setPhotoPosition(p, drag.photoId, 0, 0);
-      }
-    }
-    if (groupId !== drag.groupId) {
-      if (p.inlinePhotos[drag.groupId] === drag.photoId) delete p.inlinePhotos[drag.groupId];
-      const remaining = group.photoIds.filter(id => id !== drag.photoId);
-      if (remaining.length) groups[drag.groupId] = {...group,photoIds:remaining};
-      else delete groups[drag.groupId];
-    }
-    if (groupId === drag.groupId || group.photoIds.length === 1) drag.figure.remove();
-
-    normalizeInlinePhotoMarkers(editor);
-    p.description = descriptionHtml(editor.innerHTML);
-    try {
-      saveState();
-    } catch (error) {
-      p.description = previousDescription;
-      p.inlinePhotoGroups = previousGroups;
-      p.inlinePhotos = previousLegacy;
-      setPhotoPosition(p, drag.photoId, previousPosition.x, previousPosition.y);
-      renderProductsEditor();
-      alert("Не удалось сохранить новое положение фотографии.");
-      return;
-    }
-    renderProductsEditor();
-    renderPreview();
+    commitPhotoTransfer(p,drag,drag.merge);
   };
 }
 
@@ -1943,36 +2034,7 @@ async function renderInlinePhotoGrid(p,groupId,figure,field){
       cropButton.type="button";cropButton.className="photo-crop-apply";cropButton.textContent="✓ Обрезать";cropButton.style.display="none";undoButton.type="button";undoButton.className="photo-crop-undo";undoButton.textContent="↶ Отменить обрезку";undoButton.style.display="none";drop.append(cropButton,undoButton);
       img.onload=()=>{URL.revokeObjectURL(url);syncPhotoEditorFrame(p,item,id);updatePhotoCropHandles(p,id,preview);if(getPhotoCrop(p,id).applied)undoButton.style.display="block"};
       bindPhotoCropControls(p,item);bindPhotoResize(p,item);bindPhotoDrag(p,item);
-      const move = document.createElement("span");
-      move.className = "inline-photo-move";
-      move.textContent = "⠿ Перетащить в тексте";
-      move.title = "Перетащите фотографию в нужное место описания";
-      move.draggable = true;
-      move.onpointerdown = event => event.stopPropagation();
-      move.ondragstart = event => {
-        const placeholder = document.createElement("div");
-        placeholder.className = "inline-photo-drop-preview";
-        placeholder.contentEditable = "false";
-        const thumbnail = document.createElement("canvas");
-        const crop = effectivePhotoCrop(p,id);
-        thumbnail.width = Math.max(1, Math.round(px * (100-crop.left-crop.right)/100));
-        thumbnail.height = Math.max(1, Math.round(px * (100-crop.top-crop.bottom)/100));
-        if (img.naturalWidth) {
-          thumbnail.getContext("2d").drawImage(img,
-            img.naturalWidth*crop.left/100, img.naturalHeight*crop.top/100,
-            img.naturalWidth*(100-crop.left-crop.right)/100, img.naturalHeight*(100-crop.top-crop.bottom)/100,
-            0, 0, thumbnail.width, thumbnail.height);
-        }
-        placeholder.append(thumbnail);
-        inlinePhotoDrag = {editor: figure.closest('[contenteditable="true"]'), figure, groupId, photoId: id, preview: placeholder};
-        event.dataTransfer.setData(inlinePhotoDragType, id);
-        event.dataTransfer.effectAllowed = "move";
-      };
-      move.ondragend = () => {
-        if (inlinePhotoDrag) clearInlinePhotoPreview(inlinePhotoDrag);
-        inlinePhotoDrag = undefined;
-      };
-      drop.append(move);
+      bindPhotoTransferHandle(p,drop,img,id,groupId,figure);
     }catch(error){console.error(error)}
     remove.onclick=async e=>{e.preventDefault();e.stopPropagation();await deletePhoto(id).catch(()=>{});group.photoIds=group.photoIds.filter(x=>x!==id);delete p.photoSizes[id];delete p.photoPositions[id];delete p.photoCrops[id];saveState();renderProductsEditor();renderPreview()};
   }
@@ -1991,6 +2053,7 @@ renderInlinePhotoEditor=function(p,editor,field){
 setupInlinePhotoEditor=function(p,editor,field){
   renderInlinePhotoEditor(p,editor,field);
   bindInlinePhotoMoves(p, editor);
+  bindTopPhotoDrops(p, editor);
   const input=field.querySelector(`[data-inline-photo-input="${p.id}"]`);input.multiple=true;
   input.onchange=async e=>{const groupId=field.dataset.inlinePhotoTarget,files=Array.from(e.target.files||[]);input.value="";delete field.dataset.inlinePhotoTarget;if(!groupId||!files.length)return;try{await addInlineGroupPhotos(p,groupId,files)}catch(error){console.error(error);alert("Не удалось сохранить фотографию. Попробуйте выбрать её ещё раз.")}};
 };
