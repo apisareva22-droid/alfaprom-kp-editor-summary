@@ -247,14 +247,16 @@ def parse_generic(source, url):
     headings, descriptions, images, rows, visible_prices = [], [], [], [], []
     visible_descriptions = []
     gallery = False
+    # Keep the selected product gallery separate from other page imagery.
+    gallery_groups = {}
 
-    def walk(node, in_gallery=False, in_image=False):
+    def walk(node, in_gallery=False, in_image=False, gallery_root=None):
         nonlocal gallery
         a, tag = node.attrs, node.tag
         in_image = in_image or str(a.get("itemtype", "")).rstrip("/").endswith("/ImageObject")
         label = (str(a.get("id", "")) + " " + str(a.get("class", ""))).lower()
         if tag in {"nav", "footer", "aside", "style", "noscript", "svg", "template"} or re.search(
-                r"recommend|related|upsell|cross-sell|also-bought|viewed-products", label):
+                r"recommend|related|upsell|cross[-_ ]?sell|also[-_ ]?bought|viewed[-_ ]?products|similar|analogs?|accessor|carousel[-_ ]?products|product[-_ ]?(?:list|grid|slider|card)|soput|pohozh|похож|сопутств|banner|logo", label):
             return
         if tag == "script":
             if str(a.get("type", "")).split(";")[0].strip().lower() == "application/ld+json":
@@ -309,7 +311,9 @@ def parse_generic(source, url):
                 elif isinstance(c, Element) and c.tag == "dd" and key:
                     rows.append(key + ": " + clean(c.text()))
                     key = ""
-        in_gallery = in_gallery or bool(re.search(r"gallery|product[\w-]*(?:photo|image)|detail[\w-]*picture", label))
+        if not in_gallery and re.search(r"gallery|product[\w-]*(?:photo|image)|detail[\w-]*picture", label):
+            gallery_root = id(node)
+            in_gallery = True
         if in_gallery and tag in {"a", "img"}:
             raw = a.get("data-zoom-image") or a.get("data-large") or a.get("data-src") or a.get("src")
             if tag == "a" and PHOTO_PATH.search((a.get("href") or "").split("?")[0]):
@@ -317,9 +321,10 @@ def parse_generic(source, url):
             if raw:
                 gallery = True
                 images.append(raw)
+                gallery_groups.setdefault(gallery_root, []).append(raw)
         for c in node.children:
             if isinstance(c, Element):
-                walk(c, in_gallery, in_image)
+                walk(c, in_gallery, in_image, gallery_root)
 
     walk(page.stack[0])
     h1 = next(filter(None, headings), "")
@@ -364,8 +369,24 @@ def parse_generic(source, url):
         if isinstance(entry, dict) and clean(entry.get("name")) and clean(entry.get("value")):
             specs.append(clean(entry["name"]) + ": " + clean(entry["value"]))
     photos = []
-    structured_images = items(product.get("image")) or props.get("image", [])
-    for entry in (structured_images if len(structured_images) > 1 else images + structured_images) or [meta.get("og:image")]:
+    structured_images = items(product.get("image"))
+    def image_key(entry):
+        entry = resolve(entry)
+        if isinstance(entry, dict):
+            entry = entry.get("contentUrl") or entry.get("url")
+        return urljoin(url, entry.strip()) if isinstance(entry, str) and entry.strip() else ""
+    anchors = {image_key(entry) for entry in structured_images + [meta.get("og:image")]}
+    anchors.discard("")
+    matched = [group for group in gallery_groups.values() if anchors.intersection(map(image_key, group))]
+    if structured_images:
+        candidates = structured_images + (matched[0] if len(matched) == 1 and len(structured_images) == 1 else [])
+    elif len(matched) == 1:
+        candidates = matched[0]
+    elif len(gallery_groups) == 1:
+        candidates = next(iter(gallery_groups.values())) if not anchors else [meta.get("og:image")]
+    else:
+        candidates = [meta.get("og:image")]
+    for entry in candidates:
         entry = resolve(entry)
         if isinstance(entry, dict):
             entry = entry.get("contentUrl") or entry.get("url")
