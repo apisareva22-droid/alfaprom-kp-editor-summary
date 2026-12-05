@@ -55,6 +55,21 @@ class SupplierTest(unittest.TestCase):
         table = '<table><tr><td>Масса нетто</td><td>14 кг</td></tr></table>'
         self.assertEqual(supplier.parse_generic(html + table, URL)["specsText"], "Масса нетто: 14 кг")
 
+    def test_product_description_content_overrides_short_metadata(self):
+        html = """<h1>Термотоннель</h1>
+        <script type="application/ld+json">
+        {"@type":"Product","name":"Термотоннель","description":"Купить термотоннель"}
+        </script>
+        <div class="product__description">
+          <h3 class="product__description-title">Описание товара</h3>
+          <div class="product__description-content">
+            <p>Тоннель предназначен для усадки плёнки.</p>
+            <p>Скорость конвейера регулируется.</p>
+          </div>
+        </div>"""
+        self.assertEqual(supplier.parse_generic(html, URL)["description"],
+                         "Тоннель предназначен для усадки плёнки.\nСкорость конвейера регулируется.")
+
     def test_single_structured_photo_excludes_unrelated_gallery(self):
         html = '''<h1>Oven</h1><script type="application/ld+json">
           {"@type":"Product","name":"Oven","image":"/oven.jpg"}
