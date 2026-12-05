@@ -239,7 +239,92 @@ def specs_from_description(description):
     return [row for _, row in sorted(found)]
 
 
-def parse_generic(source, url):
+IMPORT_ID_FIELDS = {
+    "brand": "brand", "бренд": "brand", "марка": "brand", "торговая марка": "brand",
+    "товарный знак": "brand", "brand name": "brand", "trademark": "brand",
+    "manufacturer": "brand", "производитель": "brand", "изготовитель": "brand",
+    "завод изготовитель": "brand", "название производителя": "brand", "поставщик": "brand",
+    "supplier": "brand", "vendor": "brand",
+    "sku": "sku", "артикул": "sku", "артикул поставщика": "sku", "код товара": "sku",
+    "код поставщика": "sku", "каталожный номер": "sku", "product code": "sku", "item code": "sku",
+    "supplier sku": "sku", "supplier code": "sku", "item number": "sku",
+    "model": "model", "модель": "model", "модель оборудования": "model", "модель товара": "model",
+}
+IMPORT_FIELD_LINE = re.compile(r"^\s*([^:\n]{1,60}?)\s*(?::|[–—]|\s-\s)\s*(.+)$")
+IMPORT_BRAND_ALIASES = (
+    ("Hualian", "Hualian Machinery", "Хуалянь", "Хуалянь Машинери", "Хуалянь Машинэри"),
+)
+
+
+def import_field_kind(label):
+    label = re.sub(r"[\s_()/-]+", " ", label.casefold()).strip()
+    return IMPORT_ID_FIELDS.get(label)
+
+
+def clean_import_fields(description, specs, source_fields, metadata):
+    """Strip known supplier identifiers while preserving model and technical text."""
+    values = {key: set() for key in ("brand", "sku", "model")}
+    for kind, value in metadata:
+        value = clean(value).strip(" «»\"“”")
+        if value and value not in {"-", "—"}:
+            values[kind].add(value)
+    for line in [*source_fields, *description.splitlines()]:
+        field = IMPORT_FIELD_LINE.match(line)
+        if field and (kind := import_field_kind(field[1])):
+            value = field[2].strip(" «»\"“”")
+            if value and value not in {"-", "—"}:
+                values[kind].add(value)
+    if re.search(r"\b(?:модель|model)\s*[:№]?\s*[\w-]*\d", description, re.I):
+        for sku in values["sku"]:
+            if re.search(r"\b(?:модель|model)\s*[:№]?\s*" + re.escape(sku) + r"(?![\w-])", description, re.I):
+                values["model"].add(sku)
+
+    brands = values["brand"]
+    for aliases in IMPORT_BRAND_ALIASES:
+        if {brand.casefold() for brand in brands}.intersection(alias.casefold() for alias in aliases):
+            brands.update(aliases)
+    models = {value.casefold() for value in values["model"]}
+    identifiers = {value for value in brands | values["sku"] if value.casefold() not in models}
+    pattern = (re.compile(r"(?<![\w-])(?:"
+                          + "|".join(re.escape(value) for value in sorted(identifiers, key=lambda x: (-len(x), x)))
+                          + r")(?![\w-])", re.I) if identifiers else None)
+
+    def scrub(line):
+        field = IMPORT_FIELD_LINE.match(line)
+        kind = import_field_kind(field[1]) if field else None
+        if kind in {"brand", "sku"}:
+            return ""
+        if not pattern or not pattern.search(line):
+            return line
+        if kind == "model":
+            label, value = field.groups()
+            if value.casefold() in models:
+                return line
+        cleaned = []
+        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-ZА-ЯЁ«])", line):
+            if pattern.search(sentence) and re.search(
+                r"\b(?:корпораци\w*|официальн\w* представител\w*|торгов\w* марк\w*|"
+                r"бренд\w*|отдел\w* продаж|official distributor|official representative)\b",
+                sentence, re.I,
+            ) and not field:
+                # Promotional sentences are removed, while technical mentions are stripped in place.
+                if re.search(r"низк\w* цен\w*|купить|приобрести|представител|representative|distributor|над[её]жн\w* оборудован", sentence, re.I):
+                    continue
+            sentence = re.sub(r"\b(?:артикул(?:\s+поставщика)?|sku|код товара)\s*[:№]?\s*"
+                              + pattern.pattern, "", sentence, flags=re.I)
+            sentence = pattern.sub("", sentence)
+            sentence = re.sub(r"\s*[«(][\s]*[»)]", "", sentence)
+            sentence = re.sub(r"\s{2,}", " ", sentence)
+            sentence = re.sub(r"\s+([,.;!?])", r"\1", sentence).strip(" \t,;:–—")
+            if any(char.isalnum() for char in sentence):
+                cleaned.append(sentence)
+        return " ".join(cleaned)
+
+    return ("\n".join(filter(None, map(scrub, description.splitlines()))),
+            "\n".join(dict.fromkeys(filter(None, map(scrub, specs)))))
+
+
+def parse_generic(source, url, legacy=None):
     page = GenericPage()
     page.feed(source)
     page.close()
@@ -289,7 +374,7 @@ def parse_generic(source, url):
                 if match:
                     visible_prices.append((match[1], match[2].upper()))
         for prop in (a.get("itemprop") or "").split():
-            if prop in {"image", "price", "priceCurrency", "description"}:
+            if prop in {"image", "price", "priceCurrency", "description", "brand", "manufacturer", "sku", "model"}:
                 if prop == "description" and in_image:
                     continue
                 val = a.get("content") or a.get("href") or a.get("data-src") or a.get("src") or clean(node.text())
@@ -334,7 +419,7 @@ def parse_generic(source, url):
     product = next((p for p in products if clean(p.get("name")).casefold() == h1.casefold()), None)
     if product is None:
         product = products[0] if len(products) == 1 else {}
-    if len(products) > 1 and not product:
+    if len(products) > 1 and not product and legacy is None:
         raise ValueError("На странице несколько товаров. Вставьте ссылку на конкретное оборудование.")
     def first(prop):
         return next(iter(props.get(prop, [])), "")
@@ -363,14 +448,27 @@ def parse_generic(source, url):
                   *props.get("description", []), meta.get("og:description"), meta.get("description")]
     description = next((value for value in map(plain_description, candidates)
                         if value and value.casefold() != name.casefold()), "")
-    if not name or not (product or amount or meta.get("og:type", "").startswith("product") or
-                        (h1 and (rows or gallery) and (description or images))):
+    if legacy is None and (not name or not (product or amount or meta.get("og:type", "").startswith("product") or
+                        (h1 and (rows or gallery) and (description or images)))):
         raise ValueError("Не удалось распознать карточку. Проверьте, что ссылка ведёт на открытый товар.")
     specs = []
     for entry in items(product.get("additionalProperty")):
         entry = resolve(entry)
         if isinstance(entry, dict) and clean(entry.get("name")) and clean(entry.get("value")):
             specs.append(clean(entry["name"]) + ": " + clean(entry["value"]))
+    metadata = []
+    for key, kind in (("brand", "brand"), ("manufacturer", "brand"), ("sku", "sku"), ("model", "model")):
+        for entry in items(product.get(key)) + props.get(key, []) + [meta.get("product:" + key)]:
+            entry = resolve(entry)
+            metadata.append((kind, entry.get("name") if isinstance(entry, dict) else entry))
+    all_specs = [*specs, *rows]
+    if legacy is not None:
+        legacy_specs = legacy["specsText"].splitlines()
+        legacy["description"], legacy["specsText"] = clean_import_fields(
+            legacy["description"], legacy_specs, [*all_specs, *legacy_specs], metadata)
+        return legacy
+    description, specs_text = clean_import_fields(
+        description, specs or rows or specs_from_description(description), all_specs, metadata)
     photos = []
     structured_images = items(product.get("image"))
     def image_key(entry):
@@ -402,7 +500,7 @@ def parse_generic(source, url):
                 photos.append(absolute)
     amount = re.sub(r"\s", "", str(amount)).replace(",", ".")
     return dict(productName=name, description=description[:100000],
-                specsText="\n".join(dict.fromkeys(specs or rows or specs_from_description(description)))[:60000],
+                specsText=specs_text[:60000],
                 price=amount if re.fullmatch(r"\d+(?:\.\d+)?", amount) else "",
                 currency=currency.strip().upper(), images=photos[:24])
 
@@ -442,7 +540,8 @@ def handler(event, context):
             parser.feed(source)
             parser.close()
             try:
-                return reply(200, parser.result())
+                legacy = parser.result()
+                return reply(200, parse_generic(source, url, legacy))
             except ValueError:
                 pass
         return reply(200, parse_generic(source, url))
