@@ -55,6 +55,22 @@ class SupplierTest(unittest.TestCase):
         table = '<table><tr><td>Масса нетто</td><td>14 кг</td></tr></table>'
         self.assertEqual(supplier.parse_generic(html + table, URL)["specsText"], "Масса нетто: 14 кг")
 
+    def test_single_structured_photo_excludes_unrelated_gallery(self):
+        html = '''<h1>Oven</h1><script type="application/ld+json">
+          {"@type":"Product","name":"Oven","image":"/oven.jpg"}
+          </script><div class="gallery"><img src="/oven.jpg"><img src="/oven-side.jpg"></div>
+          <div class="gallery"><img src="/other.jpg"></div>
+          <div class="similar-products"><div class="gallery"><img src="/similar.jpg"></div></div>'''
+        data = supplier.parse_generic(html, URL)
+        self.assertEqual(data["images"], ["https://shop.example/oven.jpg", "https://shop.example/oven-side.jpg"])
+
+    def test_ambiguous_galleries_do_not_mix(self):
+        html = '''<h1>Oven</h1><script type="application/ld+json">
+          {"@type":"Product","name":"Oven","image":"/oven.jpg"}
+          </script><div class="gallery"><img src="/unrelated.jpg"></div>
+          <div class="gallery"><img src="/another.jpg"></div>'''
+        self.assertEqual(supplier.parse_generic(html, URL)["images"], ["https://shop.example/oven.jpg"])
+
     def test_private_destination_rejected_before_connect(self):
         with patch("socket.getaddrinfo", return_value=[(None, None, None, None, ("127.0.0.1", 443))]), \
                 patch("socket.create_connection") as connect, self.assertRaises(ValueError):
