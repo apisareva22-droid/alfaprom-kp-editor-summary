@@ -55,6 +55,45 @@ class SupplierTest(unittest.TestCase):
         table = '<table><tr><td>Масса нетто</td><td>14 кг</td></tr></table>'
         self.assertEqual(supplier.parse_generic(html + table, URL)["specsText"], "Масса нетто: 14 кг")
 
+    def test_removes_supplier_metadata_from_text_and_characteristics(self):
+        html = """<h1>Печь MX-21</h1><script type="application/ld+json">
+          {"@type":"Product","name":"Печь MX-21","brand":{"name":"Hualian"},
+           "manufacturer":{"name":"Example Machinery"},"model":"MX-21","sku":"SUP-998",
+           "description":"Печь Hualian модели MX-21, артикул SUP-998. Корпорации «Хуалянь Машинери» можно позвонить, чтобы купить печь. Мощность 5 кВт.",
+           "additionalProperty":[{"name":"Материал","value":"Сталь Example Machinery"},
+           {"name":"Модель","value":"MX-21"},{"name":"Артикул","value":"SUP-998"}]}
+        </script><table><tr><td>Бренд</td><td>Hualian</td></tr></table>"""
+        result = supplier.parse_generic(html, URL)
+        self.assertIn("MX-21", result["description"])
+        self.assertIn("Мощность 5 кВт", result["description"])
+        self.assertEqual(result["specsText"], "Материал: Сталь\nМодель: MX-21")
+        for identifier in ("Hualian", "Хуалянь", "SUP-998", "Example Machinery"):
+            self.assertNotIn(identifier, result["description"] + result["specsText"])
+
+    def test_uses_visible_fields_and_keeps_code_used_as_model(self):
+        html = """<h1>Термотоннель AB-12</h1><div class="price">2000 ₽</div>
+        <div class="product__description-content"><p>Термотоннель Acme AB-12.</p>
+        <p>Производитель: Другой завод</p></div>
+        <table><tr><td>Производитель</td><td>Acme</td></tr>
+        <tr><td>Артикул поставщика</td><td>AB-12</td></tr>
+        <tr><td>Модель</td><td>AB-12</td></tr>
+        <tr><td>Мощность</td><td>5 кВт</td></tr></table>"""
+        result = supplier.parse_generic(html, URL)
+        self.assertEqual(result["description"], "Термотоннель AB-12.")
+        self.assertEqual(result["specsText"], "Модель: AB-12\nМощность: 5 кВт")
+
+    def test_cleans_legacy_parser_output_using_page_metadata(self):
+        source = """<script type="application/ld+json">
+        {"@type":"Product","name":"Mixer","manufacturer":{"name":"ACME"},"sku":"SUP/11"}
+        </script>"""
+        legacy = {"description":"Миксер ACME (артикул SUP/11). Объём 25 л.",
+                  "specsText":"Brand: ACME\nОбъём: 25 л", "productName":"Mixer",
+                  "images":["https://shop.example/one.jpg"]}
+        result = supplier.parse_generic(source, URL, legacy)
+        self.assertEqual(result["description"], "Миксер. Объём 25 л.")
+        self.assertEqual(result["specsText"], "Объём: 25 л")
+        self.assertEqual(len(result["images"]), 1)
+
     def test_product_description_content_overrides_short_metadata(self):
         html = """<h1>Термотоннель</h1>
         <script type="application/ld+json">
