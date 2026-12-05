@@ -74,6 +74,8 @@
 <style>
 .inline-photo-move{position:absolute;top:4px;left:4px;z-index:3;max-width:calc(100% - 8px);padding:3px 6px;border-radius:4px;background:#fff;color:#333;font-size:11px;cursor:grab;user-select:none;box-shadow:0 1px 3px #0003}
 .inline-photo-move:active{cursor:grabbing}
+.inline-photo-drop-preview{display:block;width:100%;margin:5px 0;padding:5px;border:2px dashed #ff8100;border-radius:6px;background:#fff2e4;box-sizing:border-box}
+.inline-photo-drop-preview canvas{display:block;max-width:100%;height:auto;opacity:.8}
 .supplier-import-progress{width:100%;height:8px;margin:6px 0 2px;accent-color:#ff8100}
 </style>
 </head>
@@ -1754,37 +1756,67 @@ async function addInlineGroupPhotos(p,groupId,files){
 const inlinePhotoDragType = "application/x-alfaprom-inline-photo";
 let inlinePhotoDrag;
 
+function clearInlinePhotoPreview(drag) {
+  const parent = drag.preview.parentNode;
+  drag.preview.remove();
+  parent?.normalize();
+}
+
+function inlinePhotoDropRange(event, drag) {
+  const {editor, figure} = drag;
+  const targetFigure = event.target.closest("figure[data-inline-photo-id]");
+  if (targetFigure === figure) return null;
+  const range = document.createRange();
+  if (targetFigure) {
+    const bounds = targetFigure.getBoundingClientRect();
+    if (event.clientY < bounds.top + bounds.height / 2) range.setStartBefore(targetFigure);
+    else range.setStartAfter(targetFigure);
+  } else {
+    const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+    const fallback = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
+    const node = caret?.offsetNode ?? fallback?.startContainer;
+    if (!node || !editor.contains(node) || node.parentElement?.closest("figure")) return null;
+    range.setStart(node, caret?.offset ?? fallback.startOffset);
+  }
+  range.collapse(true);
+  return range;
+}
+
+function showInlinePhotoPreview(event, drag) {
+  if (drag.preview.contains(event.target)) return;
+  const range = inlinePhotoDropRange(event, drag);
+  clearInlinePhotoPreview(drag);
+  if (range) range.insertNode(drag.preview);
+}
+
 function bindInlinePhotoMoves(p, editor) {
   editor.ondragover = event => {
-    if (inlinePhotoDrag?.editor !== editor || !event.dataTransfer.types.includes(inlinePhotoDragType)) return;
+    const drag = inlinePhotoDrag;
+    if (drag?.editor !== editor || !event.dataTransfer.types.includes(inlinePhotoDragType)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
+    showInlinePhotoPreview(event, drag);
+  };
+  editor.ondragleave = event => {
+    const drag = inlinePhotoDrag;
+    if (drag?.editor !== editor) return;
+    const target = document.elementFromPoint(event.clientX, event.clientY);
+    if (!editor.contains(target)) clearInlinePhotoPreview(drag);
   };
   editor.ondrop = event => {
     const drag = inlinePhotoDrag;
     if (drag?.editor !== editor || !event.dataTransfer.types.includes(inlinePhotoDragType)) return;
     event.preventDefault();
     inlinePhotoDrag = undefined;
-    const targetFigure = event.target.closest("figure[data-inline-photo-id]");
-    if (targetFigure === drag.figure) return;
-
-    const range = document.createRange();
-    if (targetFigure) {
-      const bounds = targetFigure.getBoundingClientRect();
-      if (event.clientY < bounds.top + bounds.height / 2) range.setStartBefore(targetFigure);
-      else range.setStartAfter(targetFigure);
-    } else {
-      const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
-      const fallback = caret ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
-      const node = caret?.offsetNode ?? fallback?.startContainer;
-      if (!node || !editor.contains(node)) return;
-      range.setStart(node, caret?.offset ?? fallback.startOffset);
-    }
-    range.collapse(true);
+    showInlinePhotoPreview(event, drag);
+    if (!drag.preview.parentNode) return;
 
     const groups = ensureInlinePhotoGroups(p);
     const group = groups[drag.groupId];
-    if (!group?.photoIds.includes(drag.photoId)) return;
+    if (!group?.photoIds.includes(drag.photoId)) {
+      clearInlinePhotoPreview(drag);
+      return;
+    }
     const previousDescription = p.description;
     const previousGroups = {...groups};
     const previousLegacy = {...ensureInlinePhotos(p)};
@@ -1792,7 +1824,7 @@ function bindInlinePhotoMoves(p, editor) {
     const groupId = group.photoIds.length === 1 ? drag.groupId : inlinePhotoMarkerId();
     const marker = document.createElement("figure");
     marker.dataset.inlinePhotoId = groupId;
-    range.insertNode(marker);
+    drag.preview.replaceWith(marker);
     if (groupId === drag.groupId) {
       drag.figure.remove();
     } else {
@@ -1850,11 +1882,28 @@ async function renderInlinePhotoGrid(p,groupId,figure,field){
       move.draggable = true;
       move.onpointerdown = event => event.stopPropagation();
       move.ondragstart = event => {
-        inlinePhotoDrag = {editor: figure.closest('[contenteditable="true"]'), figure, groupId, photoId: id};
+        const placeholder = document.createElement("div");
+        placeholder.className = "inline-photo-drop-preview";
+        placeholder.contentEditable = "false";
+        const thumbnail = document.createElement("canvas");
+        const crop = effectivePhotoCrop(p,id);
+        thumbnail.width = Math.max(1, Math.round(px * (100-crop.left-crop.right)/100));
+        thumbnail.height = Math.max(1, Math.round(px * (100-crop.top-crop.bottom)/100));
+        if (img.naturalWidth) {
+          thumbnail.getContext("2d").drawImage(img,
+            img.naturalWidth*crop.left/100, img.naturalHeight*crop.top/100,
+            img.naturalWidth*(100-crop.left-crop.right)/100, img.naturalHeight*(100-crop.top-crop.bottom)/100,
+            0, 0, thumbnail.width, thumbnail.height);
+        }
+        placeholder.append(thumbnail);
+        inlinePhotoDrag = {editor: figure.closest('[contenteditable="true"]'), figure, groupId, photoId: id, preview: placeholder};
         event.dataTransfer.setData(inlinePhotoDragType, id);
         event.dataTransfer.effectAllowed = "move";
       };
-      move.ondragend = () => { inlinePhotoDrag = undefined; };
+      move.ondragend = () => {
+        if (inlinePhotoDrag) clearInlinePhotoPreview(inlinePhotoDrag);
+        inlinePhotoDrag = undefined;
+      };
       drop.append(move);
     }catch(error){console.error(error)}
     remove.onclick=async e=>{e.preventDefault();e.stopPropagation();await deletePhoto(id).catch(()=>{});group.photoIds=group.photoIds.filter(x=>x!==id);delete p.photoSizes[id];delete p.photoPositions[id];delete p.photoCrops[id];saveState();renderProductsEditor();renderPreview()};
