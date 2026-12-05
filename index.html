@@ -77,7 +77,20 @@
 .inline-photo-drop-preview{display:block;width:100%;margin:5px 0;padding:5px;border:2px dashed #ff8100;border-radius:6px;background:#fff2e4;box-sizing:border-box}
 .inline-photo-merge-preview{position:absolute;width:max-content;max-width:100%;margin:0;padding:0;z-index:5;pointer-events:none}
 .inline-photo-drop-preview canvas{display:block;max-width:100%;height:auto;opacity:.8}
-.supplier-import-progress{width:100%;height:8px;margin:6px 0 2px;accent-color:#ff8100}
+.supplier-import-loading{margin-top:10px;padding:11px 13px 12px;border:1px solid #f1dbc4;border-radius:9px;background:#fff9f2}
+.supplier-import-loading[hidden]{display:none}
+.supplier-import-loading-labels{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;line-height:1.35}
+.supplier-import-loading-stage{color:#513317;font-weight:650}
+.supplier-import-loading-count{color:#804610;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.supplier-import-track{position:relative;height:5px;overflow:hidden;border-radius:999px;background:#f1dfca}
+.supplier-import-progress{display:block;width:100%;height:100%;border:0;border-radius:inherit;background:transparent;appearance:none}
+.supplier-import-progress::-webkit-progress-bar{background:transparent}
+.supplier-import-progress::-webkit-progress-value{border-radius:999px;background:#e87600;transition:width .2s ease-out}
+.supplier-import-progress::-moz-progress-bar{border-radius:999px;background:#e87600}
+.supplier-import-progress:indeterminate{opacity:0}
+.supplier-import-track:has(progress:indeterminate)::after{content:"";position:absolute;inset:0 auto 0 0;width:35%;border-radius:inherit;background:#e87600;animation:supplier-import-sweep 1.35s ease-in-out infinite alternate}
+@keyframes supplier-import-sweep{from{transform:translateX(-22%)}to{transform:translateX(210%)}}
+@media (prefers-reduced-motion:reduce){.supplier-import-track:has(progress:indeterminate)::after{animation:none;transform:translateX(92%)}.supplier-import-progress::-webkit-progress-value{transition:none}}
 </style>
 </head>
 <body>
@@ -2113,7 +2126,7 @@ function attachSupplierImport(card) {
   const panel = document.createElement("div");
   panel.hidden = true;
   panel.className = "field";
-  panel.innerHTML = '<form style="display:flex;align-items:center;gap:8px"><input type="url" required aria-label="Ссылка на оборудование" placeholder="Ссылка на товар на сайте поставщика" style="border-radius:25px"><span aria-hidden="true">→</span><button class="btn btn-primary">Добавить</button></form><progress class="supplier-import-progress" aria-label="Загрузка карточки поставщика" hidden></progress><small role="status"></small>';
+  panel.innerHTML = '<form style="display:flex;align-items:center;gap:8px"><input type="url" required aria-label="Ссылка на оборудование" placeholder="Ссылка на товар на сайте поставщика" style="border-radius:25px"><span aria-hidden="true">→</span><button class="btn btn-primary">Добавить</button></form><div class="supplier-import-loading" hidden><div class="supplier-import-loading-labels"><span class="supplier-import-loading-stage"></span><span class="supplier-import-loading-count" aria-hidden="true"></span></div><div class="supplier-import-track"><progress class="supplier-import-progress" aria-label="Загрузка карточки поставщика"></progress></div></div><small role="status"></small>';
   head.after(panel);
   toggle.setAttribute("aria-expanded", "false");
   toggle.onclick = () => {
@@ -2123,7 +2136,10 @@ function attachSupplierImport(card) {
   };
   const form = panel.querySelector("form");
   const status = panel.querySelector("[role=status]");
-  const progress = panel.querySelector("progress");
+  const loading = panel.querySelector(".supplier-import-loading");
+  const stage = loading.querySelector(".supplier-import-loading-stage");
+  const count = loading.querySelector(".supplier-import-loading-count");
+  const progress = loading.querySelector("progress");
   async function request(url, type) {
     const endpoint = supplierRequestUrl(url, type);
     for (let attempt = 0; ; attempt++) {
@@ -2149,14 +2165,17 @@ function attachSupplierImport(card) {
     let skipped = 0;
     try {
       progress.removeAttribute("value");
-      progress.hidden = false;
-      status.textContent = "Загружаем карточку…";
+      loading.hidden = false;
+      status.textContent = "";
+      stage.textContent = "Загружаем карточку";
+      count.textContent = "";
+      progress.setAttribute("aria-label", "Загрузка карточки поставщика");
       const data = await request(form.querySelector("input").value.trim(), "product");
       if (!card.isConnected) return;
       const gallery = supplierGallery(data.images);
       let photos = [];
       if (gallery.length) {
-        progress.hidden = true;
+        loading.hidden = true;
         status.textContent = "";
         photos = await chooseSupplierPhotos(panel, gallery);
         if (photos === null) { status.textContent = "Импорт отменён."; return; }
@@ -2170,13 +2189,15 @@ function attachSupplierImport(card) {
         }
       }
       if (photos.length) {
+        stage.textContent = "Загружаем фотографии";
+        count.textContent = `0 / ${photos.length}`;
+        progress.setAttribute("aria-label", "Загрузка фотографий поставщика");
         progress.max = photos.length;
         progress.value = 0;
-        progress.hidden = false;
+        loading.hidden = false;
       }
       for (const [index, {url, destination}] of photos.entries()) {
         if (!card.isConnected) break;
-        status.textContent = `Загружаем фото ${index + 1} из ${photos.length}…`;
         try {
           const blob = await request(url, "image");
           const photo = await preparePhoto(blob);
@@ -2185,7 +2206,10 @@ function attachSupplierImport(card) {
           saved.push({id: await savePhoto(photo), destination});
           fingerprints[destination].add(fingerprint);
         } catch { skipped++; }
-        finally { progress.value = index + 1; }
+        finally {
+          progress.value = index + 1;
+          count.textContent = `${index + 1} / ${photos.length}`;
+        }
       }
       if (!card.isConnected) throw new Error("Карточка изменилась во время импорта.");
       const changed = {};
@@ -2270,7 +2294,7 @@ function attachSupplierImport(card) {
       await Promise.all(saved.map(({id}) => deletePhoto(id).catch(() => {})));
       status.textContent = error.message;
     } finally {
-      progress.hidden = true;
+      loading.hidden = true;
       submit.disabled = false;
     }
   };
