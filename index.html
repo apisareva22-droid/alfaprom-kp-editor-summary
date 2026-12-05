@@ -1802,10 +1802,8 @@ function bindInlinePhotoMoves(p, editor) {
       setPhotoPosition(p, drag.photoId, 0, 0);
     }
 
-    const host = document.createElement("div");
-    host.innerHTML = descriptionHtml(editor.innerHTML);
-    normalizeInlinePhotoMarkers(host);
-    p.description = host.innerHTML;
+    normalizeInlinePhotoMarkers(editor);
+    p.description = descriptionHtml(editor.innerHTML);
     try {
       saveState();
     } catch (error) {
