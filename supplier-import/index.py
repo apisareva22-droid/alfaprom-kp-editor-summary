@@ -246,6 +246,7 @@ def parse_generic(source, url):
     meta, props, products, graph = {}, {}, [], {}
     headings, descriptions, images, rows, visible_prices = [], [], [], [], []
     visible_descriptions = []
+    product_description_content = []
     gallery = False
     # Keep the selected product gallery separate from other page imagery.
     gallery_groups = {}
@@ -296,7 +297,9 @@ def parse_generic(source, url):
                     props.setdefault(prop, []).append(val)
                     if prop == "description" and tag not in {"meta", "link"}:
                         visible_descriptions.append(val)
-        if tag in {"div", "section", "article", "p"} and re.search(
+        if tag in {"div", "section", "article", "p"} and "product__description-content" in label.split():
+            product_description_content.append(clean(node.text()))
+        elif tag in {"div", "section", "article", "p"} and re.search(
                 r"(?:product|item|detail|tab)[\w-]*(?:descr|opisanie)|(?:^|\s)(?:description|opisanie)(?:\s|$)", label):
             descriptions.append(clean(node.text()))
         if tag == "tr":
@@ -356,7 +359,7 @@ def parse_generic(source, url):
         amount, currency = visible_prices[0]
         currency = {"₽": "RUB", "РУБ": "RUB", "РУБ.": "RUB", "€": "EUR"}.get(currency, currency)
     name = clean(product.get("name") or h1 or meta.get("og:title"))
-    candidates = [*visible_descriptions, product.get("description"), *descriptions,
+    candidates = [*product_description_content, *visible_descriptions, product.get("description"), *descriptions,
                   *props.get("description", []), meta.get("og:description"), meta.get("description")]
     description = next((value for value in map(plain_description, candidates)
                         if value and value.casefold() != name.casefold()), "")
