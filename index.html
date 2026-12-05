@@ -75,6 +75,7 @@
 .inline-photo-move{position:absolute;top:4px;left:4px;z-index:3;max-width:calc(100% - 8px);padding:3px 6px;border-radius:4px;background:#fff;color:#333;font-size:11px;cursor:grab;user-select:none;box-shadow:0 1px 3px #0003}
 .inline-photo-move:active{cursor:grabbing}
 .inline-photo-drop-preview{display:block;width:100%;margin:5px 0;padding:5px;border:2px dashed #ff8100;border-radius:6px;background:#fff2e4;box-sizing:border-box}
+.inline-photo-merge-preview{position:absolute;width:max-content;max-width:100%;margin:0;padding:0;z-index:5;pointer-events:none}
 .inline-photo-drop-preview canvas{display:block;max-width:100%;height:auto;opacity:.8}
 .supplier-import-progress{width:100%;height:8px;margin:6px 0 2px;accent-color:#ff8100}
 </style>
@@ -1759,6 +1760,9 @@ let inlinePhotoDrag;
 function clearInlinePhotoPreview(drag) {
   const parent = drag.preview.parentNode;
   drag.preview.remove();
+  drag.preview.classList.remove("inline-photo-merge-preview");
+  drag.preview.removeAttribute("style");
+  drag.merge = null;
   parent?.normalize();
 }
 
@@ -1782,8 +1786,49 @@ function inlinePhotoDropRange(event, drag) {
   return range;
 }
 
-function showInlinePhotoPreview(event, drag) {
+function inlinePhotoMergeTarget(event, drag, p) {
+  const grid = event.target.closest("[data-inline-photo-grid]");
+  if (!grid || !drag.editor.contains(grid)) return null;
+  const groupId = grid.dataset.inlinePhotoGrid;
+  if (groupId === drag.groupId) return null;
+  const group = ensureInlinePhotoGroups(p)[groupId];
+  if (!group) return null;
+
+  const size = getPhotoSize(p, drag.photoId);
+  const gap = 5;
+  const boxes = group.photoIds.map(id => {
+    const {x,y} = getPhotoPosition(p,id);
+    const size = getPhotoSize(p,id);
+    return {id,x,y,size};
+  });
+  const hit = event.target.closest("[data-photo-id]");
+  const anchor = boxes.find(box => box.id === hit?.dataset.photoId) || boxes.at(-1);
+  const bounds = hit?.getBoundingClientRect() ?? grid.getBoundingClientRect();
+  const left = event.clientX < bounds.left + bounds.width/2;
+  const fits = ({x,y}) => x >= 0 && x+size <= PHOTO_CANVAS_W_MM && !boxes.some(box =>
+    x < box.x+box.size && x+size > box.x && y < box.y+box.size && y+size > box.y);
+  const bottom = boxes.reduce((max,box) => Math.max(max,box.y+box.size),0);
+  const after = anchor && {x:Math.ceil((anchor.x+anchor.size+gap)/5)*5,y:anchor.y};
+  const before = anchor && {x:Math.floor((anchor.x-size-gap)/5)*5,y:anchor.y};
+  const options = left ? [before,after] : [after,before];
+  const position = options.find(point => point && fits(point)) ||
+    {x:0,y:boxes.length ? Math.ceil((bottom+gap)/5)*5 : 0};
+  return {grid,groupId,...position};
+}
+
+function showInlinePhotoPreview(event, drag, p) {
   if (drag.preview.contains(event.target)) return;
+  const merge = inlinePhotoMergeTarget(event, drag, p);
+  if (merge) {
+    if (drag.merge?.groupId === merge.groupId && drag.merge.x === merge.x && drag.merge.y === merge.y) return;
+    clearInlinePhotoPreview(drag);
+    drag.merge = merge;
+    drag.preview.classList.add("inline-photo-merge-preview");
+    drag.preview.style.left = merge.x+"mm";
+    drag.preview.style.top = merge.y+"mm";
+    merge.grid.append(drag.preview);
+    return;
+  }
   const range = inlinePhotoDropRange(event, drag);
   clearInlinePhotoPreview(drag);
   if (range) range.insertNode(drag.preview);
@@ -1795,7 +1840,7 @@ function bindInlinePhotoMoves(p, editor) {
     if (drag?.editor !== editor || !event.dataTransfer.types.includes(inlinePhotoDragType)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    showInlinePhotoPreview(event, drag);
+    showInlinePhotoPreview(event, drag, p);
   };
   editor.ondragleave = event => {
     const drag = inlinePhotoDrag;
@@ -1808,7 +1853,7 @@ function bindInlinePhotoMoves(p, editor) {
     if (drag?.editor !== editor || !event.dataTransfer.types.includes(inlinePhotoDragType)) return;
     event.preventDefault();
     inlinePhotoDrag = undefined;
-    showInlinePhotoPreview(event, drag);
+    showInlinePhotoPreview(event, drag, p);
     if (!drag.preview.parentNode) return;
 
     const groups = ensureInlinePhotoGroups(p);
@@ -1821,18 +1866,28 @@ function bindInlinePhotoMoves(p, editor) {
     const previousGroups = {...groups};
     const previousLegacy = {...ensureInlinePhotos(p)};
     const previousPosition = getPhotoPosition(p, drag.photoId);
-    const groupId = group.photoIds.length === 1 ? drag.groupId : inlinePhotoMarkerId();
-    const marker = document.createElement("figure");
-    marker.dataset.inlinePhotoId = groupId;
-    drag.preview.replaceWith(marker);
-    if (groupId === drag.groupId) {
-      drag.figure.remove();
+    const merge = drag.merge;
+    const groupId = merge?.groupId ?? (group.photoIds.length === 1 ? drag.groupId : inlinePhotoMarkerId());
+    if (merge) {
+      clearInlinePhotoPreview(drag);
+      groups[groupId] = {...groups[groupId],photoIds:[...groups[groupId].photoIds,drag.photoId]};
+      setPhotoPosition(p, drag.photoId, merge.x, merge.y);
     } else {
-      groups[drag.groupId] = {...group, photoIds: group.photoIds.filter(id => id !== drag.photoId)};
-      groups[groupId] = {photoIds: [drag.photoId]};
-      if (p.inlinePhotos[drag.groupId] === drag.photoId) delete p.inlinePhotos[drag.groupId];
-      setPhotoPosition(p, drag.photoId, 0, 0);
+      const marker = document.createElement("figure");
+      marker.dataset.inlinePhotoId = groupId;
+      drag.preview.replaceWith(marker);
+      if (groupId !== drag.groupId) {
+        groups[groupId] = {photoIds:[drag.photoId]};
+        setPhotoPosition(p, drag.photoId, 0, 0);
+      }
     }
+    if (groupId !== drag.groupId) {
+      if (p.inlinePhotos[drag.groupId] === drag.photoId) delete p.inlinePhotos[drag.groupId];
+      const remaining = group.photoIds.filter(id => id !== drag.photoId);
+      if (remaining.length) groups[drag.groupId] = {...group,photoIds:remaining};
+      else delete groups[drag.groupId];
+    }
+    if (groupId === drag.groupId || group.photoIds.length === 1) drag.figure.remove();
 
     normalizeInlinePhotoMarkers(editor);
     p.description = descriptionHtml(editor.innerHTML);
