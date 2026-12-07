@@ -634,7 +634,8 @@ def clean_elf_product(result, source, url):
             return re.sub(r"[\W_]+", "", value.casefold())
 
         table_keys = {key(line) for line in section[1].splitlines() if clean(line)}
-        rows = [line for line in raw.splitlines() if IMPORT_FIELD_LINE.match(line) and key(line) in table_keys]
+        rows = [line for line in raw.splitlines()
+                if ":" in line and not line.startswith("*") and key(line) in table_keys]
         end = re.search(
             r"(?im)видео работы|^\s*(?:похожее оборудование|полный перечень похожего оборудования|"
             r"новости предприятия|отзывы наших (?:дилеров|клиентов))\s*[:(]|"
