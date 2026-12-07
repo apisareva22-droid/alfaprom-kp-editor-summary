@@ -66,7 +66,10 @@
 .supplier-photo-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;padding:0 18px;max-height:52vh;overflow:auto}
 .supplier-photo-options fieldset{min-width:0;margin:0;padding:8px;border:1px solid #d1d5db;border-radius:8px}
 .supplier-photo-options legend{padding:0 4px;font-weight:600}
-.supplier-photo-options img{display:block;width:100%;height:114px;object-fit:contain;margin-bottom:8px}
+.supplier-photo-preview{position:relative;display:grid;place-items:center;height:114px;margin-bottom:8px;border-radius:6px;background:#f7f8fa;color:#535963;font-size:12px}
+.supplier-photo-preview img{display:block;width:100%;height:100%;object-fit:contain}
+.supplier-photo-preview span{position:absolute;text-align:center;padding:6px}
+.supplier-photo-preview span[hidden]{display:none}
 .supplier-photo-options .small-btn{padding:5px 8px;margin:2px}
 .supplier-photo-options button[aria-pressed=true]{background:#ffe4c2;border-color:#e47700;color:#462300}
 .supplier-photo-picker footer{display:flex;justify-content:flex-end;gap:8px}
@@ -1409,8 +1412,7 @@ async function createDocx(){
   ];
 
   const footerRating=[
-    paragraph([new docx.ImageRun({data:await ratingBadgePng(),type:"png",transformation:{width:180,height:54}})],{alignment:docx.AlignmentType.CENTER,after:0}),
-    paragraph([run("Рейтинг на Яндекс Картах",{size:11,color:"666666"})],{alignment:docx.AlignmentType.CENTER,after:0,line:150})
+    paragraph([new docx.ImageRun({data:await ratingBadgePng(),type:"png",transformation:{width:154,height:49}})],{alignment:docx.AlignmentType.CENTER,after:0})
   ];
 
   const footerRight=[];
@@ -1424,17 +1426,20 @@ async function createDocx(){
   footerRight.push(paragraph([run("alfaprom.org",{size:18,bold:true,color:"FFFFFF"})],{alignment:docx.AlignmentType.RIGHT,after:0,line:210}));
 
   function makeOrangeFooterTable(){
-    const FOOTER_W=CONTENT_W;
+    const FOOTER_W=PAGE_W;
     const leftW=Math.round(FOOTER_W*.35);
     const ratingW=Math.round(FOOTER_W*.38);
     const rightW=FOOTER_W-leftW-ratingW;
     return new docx.Table({
       width:{size:FOOTER_W,type:docx.WidthType.DXA},
+      indent:{size:-ML,type:docx.WidthType.DXA},
+      layout:docx.TableLayoutType.FIXED,
       columnWidths:[leftW,ratingW,rightW],
       rows:[new docx.TableRow({cantSplit:true,height:{value:1050,rule:docx.HeightRule.ATLEAST},children:[
         new docx.TableCell({
           width:{size:leftW,type:docx.WidthType.DXA},shading:{fill:ORANGE},
-          margins:{top:60,bottom:60,left:240,right:120},
+          margins:{top:58,bottom:58,left:ML,right:120},
+          verticalAlign:docx.VerticalAlign.CENTER,
           borders:{top:{style:docx.BorderStyle.SINGLE,size:10,color:ORANGE},bottom:{style:docx.BorderStyle.NONE,size:0,color:ORANGE},left:{style:docx.BorderStyle.NONE,size:0,color:ORANGE},right:{style:docx.BorderStyle.NONE,size:0,color:ORANGE}},
           children:footerLeft
         }),
@@ -1447,7 +1452,8 @@ async function createDocx(){
         }),
         new docx.TableCell({
           width:{size:rightW,type:docx.WidthType.DXA},shading:{fill:ORANGE},
-          margins:{top:60,bottom:60,left:120,right:240},
+          margins:{top:58,bottom:58,left:120,right:MR},
+          verticalAlign:docx.VerticalAlign.CENTER,
           borders:{top:{style:docx.BorderStyle.SINGLE,size:10,color:ORANGE},bottom:{style:docx.BorderStyle.NONE,size:0,color:ORANGE},left:{style:docx.BorderStyle.NONE,size:0,color:ORANGE},right:{style:docx.BorderStyle.NONE,size:0,color:ORANGE}},
           children:footerRight
         })
@@ -1491,10 +1497,10 @@ async function createDocx(){
         margin:{
           top:1560,
           right:MR,
-          bottom:4700,
+          bottom:2320,
           left:ML,
           header:250,
-          footer:250
+          footer:0
         }
       }
     },
@@ -2130,7 +2136,7 @@ function supplierRequestUrl(url, type) {
   return endpoint.href;
 }
 
-function chooseSupplierPhotos(panel, urls) {
+function chooseSupplierPhotos(panel, urls, loadPhoto) {
   const picker = document.createElement("dialog");
   picker.className = "supplier-photo-picker";
   picker.setAttribute("aria-label", "Фотографии для КП");
@@ -2138,17 +2144,19 @@ function chooseSupplierPhotos(panel, urls) {
   const options = picker.querySelector(".supplier-photo-options");
   const confirm = picker.querySelector("[data-confirm]");
   const destinations = new Map();
-  urls.forEach((url, i) => {
+  const objectUrls = [];
+  const previews = urls.map((url, i) => {
     const tile = document.createElement("fieldset");
     const legend = document.createElement("legend");
     legend.textContent = "Фото " + (i + 1);
+    const preview = document.createElement("div");
+    preview.className = "supplier-photo-preview";
     const img = document.createElement("img");
-    img.loading = "lazy";
     img.alt = "";
-    img.referrerPolicy = "no-referrer";
-    img.onerror = () => { img.onerror = null; img.src = supplierRequestUrl(url, "image"); };
-    img.src = url;
-    tile.append(legend, img);
+    const caption = document.createElement("span");
+    caption.textContent = "Загружаем фото…";
+    preview.append(img, caption);
+    tile.append(legend, preview);
     for (const [value, label] of [["top", "В начало КП"], ["inline", "В описание"]]) {
       const button = document.createElement("button");
       button.type = "button";
@@ -2165,14 +2173,33 @@ function chooseSupplierPhotos(panel, urls) {
       tile.append(button);
     }
     options.append(tile);
+    return {url,img,caption};
   });
   panel.append(picker);
   picker.showModal();
+  let nextPreview = 0;
+  async function loadPreviews() {
+    while (picker.open && nextPreview < previews.length) {
+      const {url,img,caption} = previews[nextPreview++];
+      try {
+        const photo = await loadPhoto(url);
+        if (!picker.open) return;
+        img.onload = () => { caption.hidden = true; };
+        img.onerror = () => { caption.textContent = "Фото не удалось показать"; };
+        img.src = URL.createObjectURL(photo);
+        objectUrls.push(img.src);
+      } catch {
+        caption.textContent = "Фото не удалось загрузить";
+      }
+    }
+  }
+  for (let i=0; i<Math.min(4,previews.length); i++) void loadPreviews();
   return new Promise(resolve => {
     confirm.onclick = () => picker.close("apply");
     picker.querySelector("[data-cancel]").onclick = () => picker.close();
     picker.onclose = () => {
       picker.remove();
+      objectUrls.forEach(url => URL.revokeObjectURL(url));
       resolve(picker.returnValue === "apply" ? urls.filter(url => destinations.has(url)).map(url => ({url, destination: destinations.get(url)})) : null);
     };
   });
@@ -2225,6 +2252,17 @@ function attachSupplierImport(card) {
     if (submit.disabled) return;
     submit.disabled = true;
     const saved = [];
+    const photoRequests = new Map();
+    const loadPhoto = url => {
+      if (!photoRequests.has(url)) {
+        const pending = request(url, "image").catch(error => {
+          photoRequests.delete(url);
+          throw error;
+        });
+        photoRequests.set(url, pending);
+      }
+      return photoRequests.get(url);
+    };
     let skipped = 0;
     try {
       progress.removeAttribute("value");
@@ -2240,7 +2278,7 @@ function attachSupplierImport(card) {
       if (gallery.length) {
         loading.hidden = true;
         status.textContent = "";
-        photos = await chooseSupplierPhotos(panel, gallery);
+        photos = await chooseSupplierPhotos(panel, gallery, loadPhoto);
         if (photos === null) { status.textContent = "Импорт отменён."; return; }
       }
       const fingerprints = {top: new Set(), inline: new Set()};
@@ -2259,19 +2297,25 @@ function attachSupplierImport(card) {
         progress.value = 0;
         loading.hidden = false;
       }
-      for (const [index, {url, destination}] of photos.entries()) {
-        if (!card.isConnected) break;
-        try {
-          const blob = await request(url, "image");
-          const photo = await preparePhoto(blob);
-          const fingerprint = await supplierPhotoFingerprint(photo);
-          if (fingerprints[destination].has(fingerprint)) continue;
-          saved.push({id: await savePhoto(photo), destination});
-          fingerprints[destination].add(fingerprint);
-        } catch { skipped++; }
-        finally {
-          progress.value = index + 1;
-          count.textContent = `${index + 1} / ${photos.length}`;
+      for (let start=0; start<photos.length && card.isConnected; start+=4) {
+        const batch = photos.slice(start,start+4);
+        const prepared = await Promise.allSettled(batch.map(async ({url}) => {
+          const photo = await preparePhoto(await loadPhoto(url));
+          return {photo,fingerprint:await supplierPhotoFingerprint(photo)};
+        }));
+        for (const [index, {destination}] of batch.entries()) {
+          try {
+            const result = prepared[index];
+            if (result.status === "rejected") throw result.reason;
+            const {photo,fingerprint} = result.value;
+            if (fingerprints[destination].has(fingerprint)) continue;
+            saved.push({id:await savePhoto(photo),destination});
+            fingerprints[destination].add(fingerprint);
+          } catch { skipped++; }
+          finally {
+            progress.value = start + index + 1;
+            count.textContent = `${start + index + 1} / ${photos.length}`;
+          }
         }
       }
       if (!card.isConnected) throw new Error("Карточка изменилась во время импорта.");
