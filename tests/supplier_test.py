@@ -94,6 +94,25 @@ class SupplierTest(unittest.TestCase):
                                "Производительность насоса: 20 л/мин")
         self.assertEqual(table, "Мощность: 0,37 кВт")
 
+    def test_imports_bitrix_catalog_from_cyrillic_regional_domain(self):
+        from email.message import Message
+        url = "https://самара.агрозавод.рф/catalog/96326/"
+        html = """<div itemtype="http://schema.org/Product">
+          <meta itemprop="name" content="Машина FA-655 Foodatlas">
+          <link itemprop="url" href="/catalog/96326/">
+          <div class="detail-text-wrap" itemprop="description">Машина FA-655 Foodatlas формирует коробки.</div>
+          <div itemprop="additionalProperty"><b itemprop="name">Артикул:</b><span itemprop="value">96326</span></div>
+          <div itemprop="additionalProperty"><b itemprop="name">Питание:</b><span itemprop="value">220 В</span></div>
+        </div>"""
+        headers = Message()
+        headers["Content-Type"] = "text/html; charset=utf-8"
+        with patch.object(supplier, "fetch", return_value=(html.encode(), headers, url)):
+            response = supplier.handler({"httpMethod":"GET","queryStringParameters":{"url":url}}, None)
+        self.assertEqual(response["statusCode"], 200)
+        self.assertIn("Машина FA-655 формирует коробки.", response["body"])
+        self.assertIn("Питание: 220 В", response["body"])
+        self.assertNotIn("96326", response["body"])
+
     def test_magikon_product_microdata(self):
         html = """<div itemscope itemtype="http://schema.org/Product">
           <meta itemprop="name" content="Автомат MAGIKON-450AGDTS">
@@ -113,7 +132,7 @@ class SupplierTest(unittest.TestCase):
           <a class="detail-gallery-big__link" href="/unrelated.jpg">Другая карточка</a>
           <meta itemprop="price" content="12345.50"><meta itemprop="priceCurrency" content="RUB">
         </div>"""
-        result = supplier.parse_magikon(html, "https://www.magikon.ru/product/9518/")
+        result = supplier.parse_bitrix_product(html, "https://www.magikon.ru/product/9518/")
         self.assertIn("450AGDTS для упаковки", result["description"])
         self.assertNotIn("MAGIKON", result["description"])
         self.assertNotIn("00-00000756", result["description"])
