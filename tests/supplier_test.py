@@ -103,12 +103,18 @@ class SupplierTest(unittest.TestCase):
         photo = "https://www.elf4m.ru/images/equips/ipks-123mn.jpg"
         html = """<img src="/images/equips/ipks-123mn_mini.jpg">
         <a href="/images/equips/ipks-123mn_2.jpg">Фото</a>
+        <div>Технические характеристики:</div><div>Описание:</div>
+        <a href="/images/drums/baraban_123m.jpg">Барабан</a>
+        <img src="/images/drawings/baraban_dimensions.png" alt="Размеры барабана">
+        <div>Похожее оборудование:</div>
         <a href="/images/equips/ipks-123mpn_2.jpg">Чужое фото</a>"""
         result = supplier.clean_elf_product({"specsText": raw, "description": "Краткое",
                                              "images": [photo,photo.replace(".jpg","_mini.jpg")]}, html, url)
         self.assertEqual(result["description"], "Автомат ИПКС-123М(Н) формует котлеты.")
         self.assertEqual(result["specsText"], "Мощность, кВт: 0,8\nГабариты: 750x650x800")
-        self.assertEqual(result["images"], [photo,photo.replace(".jpg","_2.jpg")])
+        self.assertEqual(result["images"], [photo,photo.replace(".jpg","_2.jpg"),
+            "https://www.elf4m.ru/images/drums/baraban_123m.jpg",
+            "https://www.elf4m.ru/images/drawings/baraban_dimensions.png"])
 
     def test_imports_bitrix_catalog_from_cyrillic_regional_domain(self):
         from email.message import Message
