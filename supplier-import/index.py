@@ -261,6 +261,48 @@ def import_field_kind(label):
     return IMPORT_ID_FIELDS.get(label)
 
 
+IMPORT_STORE_HEADINGS = re.compile(
+    r"(?:описание(?: товара)?|(?:технические |основные )?характеристики(?: товара)?|"
+    r"с (?:этим|данным) товаром (?:покупают|часто покупают|смотрят)|"
+    r"похожие товары|сопутствующие товары|рекомендуемые товары|вам также может понравиться|"
+    r"вы недавно смотрели|отзывы(?: о товаре)?(?: \(\d+\))?|доставка и оплата|"
+    r"узнать стоимость|уточнить цену|запросить цену|добавить в корзину|купить в один клик|"
+    r"frequently bought together|related products|you may also like|recently viewed|"
+    r"add to cart|request a quote)", re.I,
+)
+
+
+def clean_store_description(description, specs):
+    def normalized(line):
+        return clean(line).casefold().strip(" \t:!?.–—")
+
+    spec_pairs = {}
+    for line in specs:
+        field = IMPORT_FIELD_LINE.match(line)
+        if field:
+            spec_pairs.setdefault(normalized(field[1]), set()).add(normalized(field[2]))
+
+    lines = description.splitlines()
+    kept = []
+    skip_value = False
+    for index, line in enumerate(lines):
+        if skip_value:
+            skip_value = False
+            continue
+        label = normalized(line)
+        if IMPORT_STORE_HEADINGS.fullmatch(label):
+            continue
+        if import_field_kind(label) in {"brand", "sku"}:
+            continue
+        if index + 1 < len(lines) and normalized(lines[index + 1]) in spec_pairs.get(label, ()):
+            skip_value = True
+            continue
+        if spec_pairs and re.search(r"\s[-–—]\s+технические характеристики$", label):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def clean_import_fields(description, specs, source_fields, metadata):
     """Strip known supplier identifiers while preserving model and technical text."""
     values = {key: set() for key in ("brand", "sku", "model")}
@@ -320,8 +362,9 @@ def clean_import_fields(description, specs, source_fields, metadata):
                 cleaned.append(sentence)
         return " ".join(cleaned)
 
-    return ("\n".join(filter(None, map(scrub, description.splitlines()))),
-            "\n".join(dict.fromkeys(filter(None, map(scrub, specs)))))
+    cleaned_specs = list(dict.fromkeys(filter(None, map(scrub, specs))))
+    description = clean_store_description("\n".join(filter(None, map(scrub, description.splitlines()))), cleaned_specs)
+    return description, "\n".join(cleaned_specs)
 
 
 def parse_generic(source, url, legacy=None):
