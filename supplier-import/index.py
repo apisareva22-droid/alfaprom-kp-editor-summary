@@ -505,6 +505,75 @@ def parse_generic(source, url, legacy=None):
                 currency=currency.strip().upper(), images=photos[:24])
 
 
+def parse_magikon(source, url):
+    page = GenericPage()
+    page.feed(source)
+    page.close()
+
+    def descendants(node):
+        for child in node.children:
+            if isinstance(child, Element):
+                yield child
+                yield from descendants(child)
+
+    def property_value(node):
+        return clean(node.attrs.get("content") or node.text())
+
+    def has_class(node, name):
+        return name in (node.attrs.get("class") or "").split()
+
+    path = urlsplit(url).path.rstrip("/")
+    for product in page.nodes:
+        if (product.attrs.get("itemtype") or "").rstrip("/").rsplit("/", 1)[-1] != "Product":
+            continue
+        nodes = list(descendants(product))
+        if any(node.attrs.get("itemprop") == "url"
+               and urlsplit(urljoin(url, node.attrs.get("href") or "")).path.rstrip("/") == path
+               for node in nodes):
+            break
+    else:
+        raise ValueError("Не удалось распознать карточку Магикона.")
+
+    name = next((property_value(node) for node in nodes
+                 if node.tag == "meta" and node.attrs.get("itemprop") == "name"), "")
+    description = next((clean(node.text()) for node in nodes
+                        if has_class(node, "detail-text-wrap") and node.attrs.get("itemprop") == "description"), "")
+    specs = []
+    for node in nodes:
+        if node.attrs.get("itemprop") != "additionalProperty":
+            continue
+        fields = {child.attrs["itemprop"]: property_value(child) for child in descendants(node)
+                  if child.attrs.get("itemprop") in {"name", "value"}}
+        if fields.get("name") and fields.get("value"):
+            specs.append(f'{fields["name"].rstrip(": ")}: {fields["value"]}')
+
+    metadata = [("brand", "MAGIKON"), ("brand", "Магикон")]
+    metadata.extend(("sku", property_value(node)) for node in nodes if node.attrs.get("itemprop") == "sku")
+    description = re.sub(r"\b(?:magikon|магикон)[\-‑–—](?=[A-ZА-Я0-9])", "", description, flags=re.I)
+    description, specs_text = clean_import_fields(description, specs, specs, metadata)
+    if not name or not (description or specs_text):
+        raise ValueError("Не удалось распознать карточку Магикона.")
+
+    photos = []
+    gallery = next((node for node in nodes if has_class(node, "product-detail-gallery")), None)
+    if gallery is not None:
+        for node in descendants(gallery):
+            href = node.attrs.get("href") or ""
+            if node.tag == "a" and has_class(node, "detail-gallery-big__link") and PHOTO_PATH.search(urlsplit(href).path):
+                absolute = supplier_url(urljoin(url, href))
+                if absolute not in photos:
+                    photos.append(absolute)
+
+    def offer_value(prop):
+        return next((property_value(node) for node in nodes
+                     if node.attrs.get("itemprop") == prop), "")
+
+    amount = offer_value("price")
+    return dict(productName=name, description=description[:100000], specsText=specs_text[:60000],
+                price=amount if re.fullmatch(r"\d+(?:\.\d+)?", amount) else "",
+                currency=offer_value("priceCurrency").upper(), images=photos[:24])
+
+
 def handler(event, context):
     headers = {"Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Methods": "GET, OPTIONS",
                "Content-Type": "application/json; charset=utf-8"}
@@ -535,6 +604,11 @@ def handler(event, context):
             source = data.decode(encoding, errors="replace")
         except (LookupError, ValueError):
             source = data.decode("utf-8", errors="replace")
+        if urlsplit(url).hostname in {"magikon.ru", "www.magikon.ru"}:
+            try:
+                return reply(200, parse_magikon(source, url))
+            except ValueError:
+                pass
         if urlsplit(url).hostname in {"hmru.ru", "www.hmru.ru"}:
             parser = ProductPage(url)
             parser.feed(source)
