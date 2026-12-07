@@ -663,23 +663,48 @@ def clean_elf_product(result, source, url):
         page = GenericPage()
         page.feed(source)
         page.close()
-        candidates = [first]
+        candidates = dict.fromkeys([first])
+        description_started = False
+        product_started = False
         for node in page.nodes:
+            if node.tag in {"script", "style", "noscript"}:
+                continue
+            own_text = clean("".join(child for child in node.children if isinstance(child, str)))
+            if re.match(r"^технические характеристики\s*:", own_text, re.I):
+                product_started = True
+            if product_started and re.match(r"^описание\s*:", own_text, re.I):
+                description_started = True
+            if description_started and re.search(
+                r"видео работы|похожее оборудование|новости предприятия|отзывы наших", own_text, re.I
+            ):
+                description_started = False
+                product_started = False
             if node.tag not in {"a", "img", "link"}:
                 continue
-            for attr in ("href", "data-src", "src"):
+
+            label = " ".join((node.attrs.get("alt") or "", node.attrs.get("title") or "", own_text))
+            for attr in ("href", "data-src", "data-original", "src"):
                 link = node.attrs.get(attr) or ""
-                if "/images/equips/" not in link or not PHOTO_PATH.search(urlsplit(link).path):
+                path = urlsplit(link).path
+                if not PHOTO_PATH.search(path):
                     continue
-                if not variants.fullmatch(image_stem(link)):
+                stem = image_stem(link)
+                if re.search(r"(?:[_-](?:mini|thumb|small)|(?:logo|spacer|banner|pixel))$", stem):
+                    continue
+                normalized_link = unquote(link).casefold()
+                is_product_photo = "/images/equips/" in normalized_link and variants.fullmatch(stem)
+                is_drum_photo = bool(re.search(r"барабан|baraban|формующ|черт[её]ж|(?:габаритн\w* )?размер\w*|drum|dimension",
+                                               label + " " + normalized_link, re.I))
+                if not (is_product_photo or (product_started and (description_started or is_drum_photo))):
                     continue
                 try:
                     photo = supplier_url(urljoin(url, link))
                 except ValueError:
                     continue
-                if photo not in candidates:
-                    candidates.append(photo)
-        result["images"] = candidates[:24]
+                if not is_product_photo and urlsplit(photo).hostname not in {"elf4m.ru", "www.elf4m.ru"}:
+                    continue
+                candidates.setdefault(photo, None)
+        result["images"] = list(candidates)[:24]
     return result
 
 
