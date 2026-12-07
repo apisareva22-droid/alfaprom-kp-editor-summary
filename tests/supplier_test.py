@@ -82,6 +82,33 @@ class SupplierTest(unittest.TestCase):
         self.assertEqual(result["description"], "Термотоннель AB-12.")
         self.assertEqual(result["specsText"], "Модель: AB-12\nМощность: 5 кВт")
 
+    def test_magikon_product_microdata(self):
+        html = """<div itemscope itemtype="http://schema.org/Product">
+          <meta itemprop="name" content="Автомат MAGIKON-450AGDTS">
+          <link itemprop="url" href="/product/9518/">
+          <meta itemprop="sku" content="9518">
+          <div class="content detail-text-wrap" itemprop="description">
+            <p>Автомат MAGIKON-450AGDTS для упаковки. Артикул 00-00000756.</p>
+          </div>
+          <div itemprop="additionalProperty"><b itemprop="name">Артикул:</b>
+            <span itemprop="value">00-00000756</span></div>
+          <div itemprop="additionalProperty"><b itemprop="name">Напряжение:</b>
+            <span itemprop="value">220 В</span></div>
+          <div class="product-detail-gallery">
+            <a class="detail-gallery-big__link" href="/one.jpg">Фото</a>
+            <a class="detail-gallery-big__link" href="/two.jpg">Фото</a>
+          </div>
+          <a class="detail-gallery-big__link" href="/unrelated.jpg">Другая карточка</a>
+          <meta itemprop="price" content="12345.50"><meta itemprop="priceCurrency" content="RUB">
+        </div>"""
+        result = supplier.parse_magikon(html, "https://www.magikon.ru/product/9518/")
+        self.assertIn("450AGDTS для упаковки", result["description"])
+        self.assertNotIn("MAGIKON", result["description"])
+        self.assertNotIn("00-00000756", result["description"])
+        self.assertEqual(result["specsText"], "Напряжение: 220 В")
+        self.assertEqual(result["price"], "12345.50")
+        self.assertEqual(result["images"], ["https://www.magikon.ru/one.jpg", "https://www.magikon.ru/two.jpg"])
+
     def test_cleans_legacy_parser_output_using_page_metadata(self):
         source = """<script type="application/ld+json">
         {"@type":"Product","name":"Mixer","manufacturer":{"name":"ACME"},"sku":"SUP/11"}
