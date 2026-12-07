@@ -9,7 +9,7 @@ import ssl
 import time
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 ORIGIN = "https://apisareva22-droid.github.io"
 PHOTO_PATH = re.compile(r"\.(?:jpeg|jpg|png|webp)$", re.I)
@@ -621,6 +621,67 @@ def parse_bitrix_product(source, url):
                 currency=offer_value("priceCurrency").upper(), images=photos[:24])
 
 
+def clean_elf_product(result, source, url):
+    # This catalog nests the product inside two-column tables that also contain
+    # the navigation, news and related products. Keep only the product section.
+    raw = result["specsText"]
+    section = re.search(
+        r"(?im)^\s*технические характеристики\s*:\s*\n(.*?)^\s*описание\s*:\s*",
+        raw, re.S | re.M,
+    )
+    if section:
+        def key(value):
+            return re.sub(r"[\W_]+", "", value.casefold())
+
+        table_keys = {key(line) for line in section[1].splitlines() if clean(line)}
+        rows = [line for line in raw.splitlines() if IMPORT_FIELD_LINE.match(line) and key(line) in table_keys]
+        end = re.search(
+            r"(?im)видео работы|^\s*(?:похожее оборудование|полный перечень похожего оборудования|"
+            r"новости предприятия|отзывы наших (?:дилеров|клиентов))\s*[:(]|"
+            r"перейти на страницу с обзором",
+            raw[section.end():],
+        )
+        description = raw[section.end():section.end() + end.start()] if end else raw[section.end():]
+        result["description"], result["specsText"] = clean_import_fields(
+            description.strip(), rows, rows, [("brand", "Эльф 4М"), ("brand", "Эльф 4M")])
+    else:
+        # A wrapper table is not a trustworthy fallback for technical fields.
+        result["specsText"] = ""
+
+    def image_stem(link):
+        filename = unquote(urlsplit(link).path).rsplit("/", 1)[-1]
+        return filename.rsplit(".", 1)[0].casefold()
+
+    # Start with the selected product's main photo and collect the matching
+    # gallery variants. Do not mix in photos of neighbouring catalog entries.
+    photos = result["images"]
+    first = next((photo for photo in photos if not image_stem(photo).endswith("_mini")), "")
+    if first:
+        base = image_stem(first)
+        variants = re.compile(re.escape(base) + r"(?:[-_]\d+)*$")
+        page = GenericPage()
+        page.feed(source)
+        page.close()
+        candidates = [first]
+        for node in page.nodes:
+            if node.tag not in {"a", "img", "link"}:
+                continue
+            for attr in ("href", "data-src", "src"):
+                link = node.attrs.get(attr) or ""
+                if "/images/equips/" not in link or not PHOTO_PATH.search(urlsplit(link).path):
+                    continue
+                if not variants.fullmatch(image_stem(link)):
+                    continue
+                try:
+                    photo = supplier_url(urljoin(url, link))
+                except ValueError:
+                    continue
+                if photo not in candidates:
+                    candidates.append(photo)
+        result["images"] = candidates[:24]
+    return result
+
+
 def handler(event, context):
     headers = {"Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Methods": "GET, OPTIONS",
                "Content-Type": "application/json; charset=utf-8"}
@@ -667,7 +728,10 @@ def handler(event, context):
                 return reply(200, parse_generic(source, url, legacy))
             except ValueError:
                 pass
-        return reply(200, parse_generic(source, url))
+        result = parse_generic(source, url)
+        if host in {"elf4m.ru", "www.elf4m.ru"}:
+            result = clean_elf_product(result, source, url)
+        return reply(200, result)
     except ValueError as exc:
         return reply(400, {"error": str(exc)})
     except (http.client.HTTPException, OSError):
