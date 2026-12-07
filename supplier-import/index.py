@@ -548,7 +548,7 @@ def parse_generic(source, url, legacy=None):
                 currency=currency.strip().upper(), images=photos[:24])
 
 
-def parse_magikon(source, url):
+def parse_bitrix_product(source, url):
     page = GenericPage()
     page.feed(source)
     page.close()
@@ -575,7 +575,7 @@ def parse_magikon(source, url):
                for node in nodes):
             break
     else:
-        raise ValueError("Не удалось распознать карточку Магикона.")
+        raise ValueError("Не удалось распознать карточку поставщика.")
 
     name = next((property_value(node) for node in nodes
                  if node.tag == "meta" and node.attrs.get("itemprop") == "name"), "")
@@ -590,12 +590,16 @@ def parse_magikon(source, url):
         if fields.get("name") and fields.get("value"):
             specs.append(f'{fields["name"].rstrip(": ")}: {fields["value"]}')
 
-    metadata = [("brand", "MAGIKON"), ("brand", "Магикон")]
+    host = urlsplit(url).hostname or ""
+    if host in {"magikon.ru", "www.magikon.ru"}:
+        metadata = [("brand", "MAGIKON"), ("brand", "Магикон")]
+        description = re.sub(r"\b(?:magikon|магикон)[\-‑–—](?=[A-ZА-Я0-9])", "", description, flags=re.I)
+    else:
+        metadata = [("brand", "Foodatlas"), ("brand", "Фудатлас"), ("brand", "Агроресурс")]
     metadata.extend(("sku", property_value(node)) for node in nodes if node.attrs.get("itemprop") == "sku")
-    description = re.sub(r"\b(?:magikon|магикон)[\-‑–—](?=[A-ZА-Я0-9])", "", description, flags=re.I)
     description, specs_text = clean_import_fields(description, specs, specs, metadata)
     if not name or not (description or specs_text):
-        raise ValueError("Не удалось распознать карточку Магикона.")
+        raise ValueError("Не удалось распознать карточку поставщика.")
 
     photos = []
     gallery = next((node for node in nodes if has_class(node, "product-detail-gallery")), None)
@@ -647,9 +651,11 @@ def handler(event, context):
             source = data.decode(encoding, errors="replace")
         except (LookupError, ValueError):
             source = data.decode("utf-8", errors="replace")
-        if urlsplit(url).hostname in {"magikon.ru", "www.magikon.ru"}:
+        host = (urlsplit(url).hostname or "").encode("idna").decode("ascii")
+        if (host in {"magikon.ru", "www.magikon.ru", "xn--80aagchp2cdn.xn--p1ai"}
+                or host.endswith(".xn--80aagchp2cdn.xn--p1ai")):
             try:
-                return reply(200, parse_magikon(source, url))
+                return reply(200, parse_bitrix_product(source, url))
             except ValueError:
                 pass
         if urlsplit(url).hostname in {"hmru.ru", "www.hmru.ru"}:
