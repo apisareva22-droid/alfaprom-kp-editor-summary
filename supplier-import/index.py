@@ -660,6 +660,7 @@ def clean_elf_product(result, source, url):
     if first:
         base = image_stem(first)
         variants = re.compile(re.escape(base) + r"(?:[-_]\d+)*$")
+        model_family = re.match(r"[a-z]+-\d+", base)
         page = GenericPage()
         page.feed(source)
         page.close()
@@ -695,6 +696,9 @@ def clean_elf_product(result, source, url):
                 is_product_photo = "/images/equips/" in normalized_link and variants.fullmatch(stem)
                 is_drum_photo = bool(re.search(r"барабан|baraban|формующ|черт[её]ж|(?:габаритн\w* )?размер\w*|drum|dimension",
                                                label + " " + normalized_link, re.I))
+                image_family = re.match(r"[a-z]+-\d+", stem)
+                if model_family and image_family and model_family[0] != image_family[0]:
+                    continue
                 if not (is_product_photo or (product_started and (description_started or is_drum_photo))):
                     continue
                 try:
