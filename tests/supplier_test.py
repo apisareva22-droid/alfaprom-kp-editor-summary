@@ -82,6 +82,18 @@ class SupplierTest(unittest.TestCase):
         self.assertEqual(result["description"], "Термотоннель AB-12.")
         self.assertEqual(result["specsText"], "Модель: AB-12\nМощность: 5 кВт")
 
+    def test_removes_store_headings_and_duplicate_spec_pairs_from_description(self):
+        description = ("Описание\nХарактеристики\nС этим товаром покупают\n"
+                       "Машина предназначена для упаковки.\nВ комплект входит плёнка.\n"
+                       "Упаковщик IVP-260/PD - технические характеристики\n"
+                       "Бренд\nМощность\n0,37 кВт\nУзнать стоимость\n"
+                       "Производительность насоса: 20 л/мин")
+        specs = ["Мощность: 0,37 кВт"]
+        text, table = supplier.clean_import_fields(description, specs, specs, [])
+        self.assertEqual(text, "Машина предназначена для упаковки.\nВ комплект входит плёнка.\n"
+                               "Производительность насоса: 20 л/мин")
+        self.assertEqual(table, "Мощность: 0,37 кВт")
+
     def test_magikon_product_microdata(self):
         html = """<div itemscope itemtype="http://schema.org/Product">
           <meta itemprop="name" content="Автомат MAGIKON-450AGDTS">
