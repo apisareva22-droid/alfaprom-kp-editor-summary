@@ -94,6 +94,22 @@ class SupplierTest(unittest.TestCase):
                                "Производительность насоса: 20 л/мин")
         self.assertEqual(table, "Мощность: 0,37 кВт")
 
+    def test_elf_limits_import_to_selected_product_sections_and_photos(self):
+        raw = ("Меню каталога\nТехнические характеристики:\nМощность, кВт0,8\n"
+               "Габариты 750x650x800\nОписание: Автомат ИПКС-123М(Н) формует котлеты.\n"
+               "Видео работы оборудования\nПохожее оборудование:\nДругой товар\n"
+               "Мощность, кВт: 0,8\nГабариты: 750x650x800\nЧужая характеристика: 99")
+        url = "https://www.elf4m.ru/info.html?ide=1595"
+        photo = "https://www.elf4m.ru/images/equips/ipks-123mn.jpg"
+        html = """<img src="/images/equips/ipks-123mn_mini.jpg">
+        <a href="/images/equips/ipks-123mn_2.jpg">Фото</a>
+        <a href="/images/equips/ipks-123mpn_2.jpg">Чужое фото</a>"""
+        result = supplier.clean_elf_product({"specsText": raw, "description": "Краткое",
+                                             "images": [photo,photo.replace(".jpg","_mini.jpg")]}, html, url)
+        self.assertEqual(result["description"], "Автомат ИПКС-123М(Н) формует котлеты.")
+        self.assertEqual(result["specsText"], "Мощность, кВт: 0,8\nГабариты: 750x650x800")
+        self.assertEqual(result["images"], [photo,photo.replace(".jpg","_2.jpg")])
+
     def test_imports_bitrix_catalog_from_cyrillic_regional_domain(self):
         from email.message import Message
         url = "https://самара.агрозавод.рф/catalog/96326/"
